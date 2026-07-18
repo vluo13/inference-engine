@@ -39,7 +39,7 @@ TEST(Ops, AddBroadcastRowVector) {
     hermes::Tensor a({1, 3});
     a.dataPtr()[0] = 10; a.dataPtr()[1] = 20; a.dataPtr()[2] = 30;
     hermes::Tensor b({2, 3});
-    for (size_t i = 0; i < 6; i++) b.dataPtr()[i] = i + 1;
+    for (size_t i = 0; i < 6; i++) b.dataPtr()[i] = i+1;
     hermes::Tensor expected({2, 3});
     expected.dataPtr()[0] = 11; expected.dataPtr()[1] = 22; expected.dataPtr()[2] = 33;
     expected.dataPtr()[3] = 14; expected.dataPtr()[4] = 25; expected.dataPtr()[5] = 36;
