@@ -32,12 +32,26 @@ cases = {
     "max1024":  make_seq(1024),    # block_size boundary (wpe has exactly 1024 rows)
 }
 
+# for name, tokens in cases.items():
+#     x = torch.tensor(tokens, dtype=torch.long).unsqueeze(0)  # (1, T)
+#     with torch.no_grad():
+#         logits = model(x)[0]        # (1, T, vocab_size)
+#         logits = logits[0]          # (T, vocab_size) — drop batch dim only
+#     export(logits.numpy(), f"{OUT_DIR}/logits_{name}.bin")
+#     path = f"{OUT_DIR}/logits_{name}.bin"
+
+#     print(f"{name:10s} T={len(tokens):5d}  logits{tuple(logits.shape)}  -> {path}")
+
 for name, tokens in cases.items():
     x = torch.tensor(tokens, dtype=torch.long).unsqueeze(0)  # (1, T)
     with torch.no_grad():
-        logits = model(x)[0]        # (1, T, vocab_size)
-        logits = logits[0]          # (T, vocab_size) — drop batch dim only
+        if len(tokens) == 1:
+            # Accelerate BLAS faults on the T=1 matmul; run at T=2 and keep row 0.
+            # Under causal masking, logits[0] is identical to the true T=1 result.
+            x2 = torch.tensor(tokens * 2, dtype=torch.long).unsqueeze(0)  # (1, 2)
+            logits = model(x2, use_cache=False)[0][0][:1]  # (1, vocab)
+        else:
+            logits = model(x)[0][0]  # (T, vocab)
     export(logits.numpy(), f"{OUT_DIR}/logits_{name}.bin")
     path = f"{OUT_DIR}/logits_{name}.bin"
-
     print(f"{name:10s} T={len(tokens):5d}  logits{tuple(logits.shape)}  -> {path}")

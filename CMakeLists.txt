@@ -20,6 +20,17 @@ if(ENABLE_SANITIZERS)
   add_link_options(-fsanitize=address,undefined)
 endif()
 
+if(APPLE)
+    execute_process(COMMAND brew --prefix libomp
+                    OUTPUT_VARIABLE LIBOMP_PREFIX
+                    OUTPUT_STRIP_TRAILING_WHITESPACE)
+    set(OpenMP_CXX_FLAGS "-Xpreprocessor -fopenmp -I${LIBOMP_PREFIX}/include")
+    set(OpenMP_CXX_LIB_NAMES "omp")
+    set(OpenMP_omp_LIBRARY "${LIBOMP_PREFIX}/lib/libomp.dylib")
+endif()
+
+find_package(OpenMP REQUIRED)
+
 set(HERMES_WARNINGS
   -Wall
   -Wextra
@@ -40,6 +51,7 @@ set(HERMES_WARNINGS
 add_library(hermes src/Tensor.cpp include/hermes/Tensor.h src/ops.cpp include/hermes/ops.h src/utils.cpp include/hermes/utils.h src/kernels.cpp include/hermes/kernels.h include/hermes/model.h src/model.cpp)
 target_include_directories(hermes PUBLIC include)
 target_compile_options(hermes PRIVATE ${HERMES_WARNINGS})
+target_link_libraries(hermes PRIVATE OpenMP::OpenMP_CXX)
 
 # Download GTest
 include(FetchContent)

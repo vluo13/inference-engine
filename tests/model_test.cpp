@@ -13,7 +13,7 @@ namespace {
 // Load weights once — 500MB per test would be absurd.
 hermes::GPT2& model() {
     static hermes::GPT2 m = hermes::GPT2::load(
-        "/Users/admin/Desktop/inference-engine/weights/weights.bin");
+        "/Users/vincentluo/projects/inference-engine-recent/weights/weights.bin");
     return m;
 } 
 
