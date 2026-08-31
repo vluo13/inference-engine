@@ -3,9 +3,11 @@
 
 #include <vector>
 #include <string>
+#include <memory>
 #include <unordered_map>
 
 #include "hermes/Tensor.h"
+#include "hermes/KVCache.h"
 
 namespace hermes {
 
@@ -59,10 +61,13 @@ class CausalSelfAttention
 public:
     CausalSelfAttention(size_t heads, size_t embed, AttentionWeights weights);
     Tensor forward(const Tensor& x) const;
+    Tensor forward_cached(const Tensor& x, KVCache& cache);
 private:
     size_t heads_;
     size_t embed_;
     AttentionWeights weights_;
+
+    Tensor attend(const Tensor& x, const Tensor& q, const Tensor& k, const Tensor& v) const;
 };
 
 class Transformer
@@ -70,6 +75,7 @@ class Transformer
 public:
     Transformer(size_t heads, size_t embed, TransformerWeights weights);
     Tensor forward(const Tensor& x) const;
+    Tensor forward_cached(const Tensor& x, KVCache& cache);
 private:
     size_t heads_;
     size_t embed_;
@@ -85,17 +91,20 @@ public:
     static GPT2 load(const std::string& weights);
     static GPT2 load(const std::unordered_map<std::string, Tensor>& state_dict, const GPT2Config& config);
     Tensor forward(const Tensor& x) const;
-    std::vector<int> generate(const std::vector<int>& tokens, size_t max_length=1024) const;
+    Tensor forward_cached(const Tensor& x);
+    std::vector<int> generate(const std::vector<int>& tokens, size_t max_length, bool use_cache=true);
 private:
     size_t block_size_;
     size_t vocab_size_;
     Tensor wte_;
     Tensor wpe_;
+    Tensor lm_head;
     Tensor ln_f_weight_;
     Tensor ln_f_bias_;
     std::vector<Transformer> transformers_;
+    std::vector<KVCache> cache_;
 
-    GPT2(size_t block_size, size_t vocab_size, Tensor wte, Tensor wpe, Tensor ln_f_weight, Tensor ln_f_bias, std::vector<Transformer> transformers);
+    GPT2(size_t block_size, size_t vocab_size, Tensor wte, Tensor wpe, Tensor ln_f_weight, Tensor ln_f_bias, std::vector<Transformer> transformers, std::vector<KVCache> cache);
 };
 
 }
@@ -169,3 +178,5 @@ private:
 // Then, do A = B * V to get attention scores. Each row of V is the value for a token, column is a single feature across tokens. so when you do a dot product of a row from B with a column from V, 
 // thats the weighted sum of a single feature across each token. 
 // The weighting is based on how token i cares about each other tokens. Then each row of A corresponds to a single token where each element is a weighted sum of that feature
+// Each row of the output of an attention or MLP is independent of other rows, so for KV cache we don't need to store previous queries only the current
+// so during decode we just get the qkv vector, append k and v, then just do it

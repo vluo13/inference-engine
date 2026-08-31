@@ -5,7 +5,6 @@
 #include <gtest/gtest.h>
 #include "test_utils.h"
 #include "hermes/Tensor.h"
-#include "hermes/utils.h"
 #include "hermes/model.h"
 
 namespace {
@@ -13,7 +12,7 @@ namespace {
 // Load weights once — 500MB per test would be absurd.
 hermes::GPT2& model() {
     static hermes::GPT2 m = hermes::GPT2::load(
-        "/Users/vincentluo/projects/inference-engine-recent/weights/weights.bin");
+        "/Users/vincentluo/projects/inference-engine/weights/weights.bin");
     return m;
 } 
 

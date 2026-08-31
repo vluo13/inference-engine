@@ -7,6 +7,7 @@
 
 namespace hermes {
 
+std::shared_ptr<float> allocate(const std::vector<size_t>& shape);
 void incrementOdometer(std::vector<size_t>& indices, const std::vector<size_t>& shape, size_t ndim);
 Tensor embedding(const Tensor& x, const Tensor& table);
 

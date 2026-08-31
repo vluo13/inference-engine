@@ -48,8 +48,11 @@ set(HERMES_WARNINGS
   -Wnon-virtual-dtor)
 
 # create tensor library
-add_library(hermes src/Tensor.cpp include/hermes/Tensor.h src/ops.cpp include/hermes/ops.h src/utils.cpp include/hermes/utils.h src/kernels.cpp include/hermes/kernels.h include/hermes/model.h src/model.cpp)
-target_include_directories(hermes PUBLIC include)
+add_library(hermes src/Tensor.cpp include/hermes/Tensor.h src/ops.cpp include/hermes/ops.h  src/internal/utils.h src/internal/utils.cpp src/kernels.cpp include/hermes/kernels.h include/hermes/model.h src/model.cpp include/hermes/KVCache.h src/KVCache.cpp)
+target_include_directories(hermes 
+  PUBLIC include
+  PRIVATE src
+)
 target_compile_options(hermes PRIVATE ${HERMES_WARNINGS})
 target_link_libraries(hermes PRIVATE OpenMP::OpenMP_CXX)
 
@@ -71,6 +74,7 @@ add_executable(
   tests/kernels_test.cpp
   tests/test_utils.h
   tests/model_test.cpp
+  tests/kvcache_test.cpp
 )
 target_link_libraries(
   hermes_test

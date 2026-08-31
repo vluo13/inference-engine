@@ -3,8 +3,8 @@
 // Build (adjust include/lib paths to your project):
 //   clang++ -O3 -std=c++20 -Xpreprocessor -fopenmp \
 //     -I/opt/homebrew/opt/libomp/include -L/opt/homebrew/opt/libomp/lib -lomp \
-//     -I<your_project>/include \
-//     bench.cpp <your_project>/build/libhermes.a -o bench
+//     -Iinclude \
+//     bench.cpp build/libhermes.a -o bench
 //
 // If gemm6 isn't exposed in a header, just paste its declaration below or
 // #include the header that declares it. Signature assumed:

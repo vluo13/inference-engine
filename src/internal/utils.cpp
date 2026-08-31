@@ -1,13 +1,25 @@
-#include "hermes/utils.h"
+#include "internal/utils.h"
 
 #include <vector>
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <memory>
 
 #include "hermes/Tensor.h"
 
 namespace hermes {
+
+std::shared_ptr<float> allocate(const std::vector<size_t>& shape) {
+    size_t bytes = hermes::Tensor::numel(shape) * sizeof(float);
+    size_t rounded = (bytes + 127) & ~static_cast<size_t>(127);
+    void* ptr = std::aligned_alloc(128, rounded);
+    if (!ptr) throw std::bad_alloc();
+    std::shared_ptr<float> retval {static_cast<float*>(ptr), [](float* ptr){
+        std::free(ptr);
+    }};
+    return retval;
+}
 
 void incrementOdometer(std::vector<size_t>& indices, const std::vector<size_t>& shape, size_t ndim) {
     ++indices[ndim - 1];

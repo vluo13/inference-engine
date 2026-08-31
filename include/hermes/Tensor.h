@@ -12,6 +12,7 @@ public:
     // Constructors
     explicit Tensor(const std::vector<size_t>& shape);
     explicit Tensor(std::vector<size_t>&& shape);
+    Tensor(std::shared_ptr<float> data, const std::vector<size_t>& shape);
     
     // Factory
     static Tensor zeros(const std::vector<size_t>& shape);

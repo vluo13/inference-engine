@@ -6,23 +6,10 @@
 #include <cstdlib>
 #include <stdexcept>
 
-#include "hermes/utils.h"
-
-namespace {
-
-std::shared_ptr<float> allocate(const std::vector<size_t>& shape) {
-    size_t bytes = hermes::Tensor::numel(shape) * sizeof(float);
-    size_t rounded = (bytes + 127) & ~static_cast<size_t>(127);
-    void* ptr = std::aligned_alloc(128, rounded);
-    if (!ptr) throw std::bad_alloc();
-    std::shared_ptr<float> retval {static_cast<float*>(ptr), [](float* ptr){
-        std::free(ptr);
-    }};
-    return retval;
-}
-}
+#include "internal/utils.h"
 
 namespace hermes {
+
 Tensor::Tensor(const std::vector<size_t>& shape) 
     : data_{allocate(shape)}
     , shape_{shape}
@@ -33,6 +20,11 @@ Tensor::Tensor(std::vector<size_t>&& shape)
     , shape_{std::move(shape)}
     , strides_{computeStrides(shape_)} {}
 
+Tensor::Tensor(std::shared_ptr<float> data, const std::vector<size_t>& shape)
+    : data_{data}
+    , shape_{shape}
+    , strides_{computeStrides(shape_)} {}
+    
 /**
  * @brief Generates a tensor of zeros with dimensions given by shape
  * 

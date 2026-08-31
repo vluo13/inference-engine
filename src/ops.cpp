@@ -1,7 +1,7 @@
 #include "hermes/ops.h"
 
 #include "hermes/Tensor.h"
-#include "hermes/utils.h"
+#include "internal/utils.h"
 
 namespace hermes {
 

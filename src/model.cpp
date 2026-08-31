@@ -14,7 +14,8 @@
 #include "hermes/Tensor.h"
 #include "hermes/kernels.h"
 #include "hermes/ops.h"
-#include "hermes/utils.h"
+#include "hermes/KVCache.h"
+#include "internal/utils.h"
 
 namespace hermes {
 
@@ -52,23 +53,55 @@ Tensor CausalSelfAttention::forward(const Tensor& x) const {
     q = q.reshape(newShape).transpose(0, 1); // (n_heads, T, n_embed / n_heads)
     k = k.reshape(newShape).transpose(0, 1); // (n_heads, T, n_embed / n_heads)
     v = v.reshape(newShape).transpose(0, 1); // (n_heads, T, n_embed / n_heads)
-    Tensor qkt = bmm(q, k.transpose(k.shape().size() - 1,  k.shape().size() - 2)); // (n_heads, T, T)
+
+    return attend(x, q, k, v);
+}
+
+Tensor CausalSelfAttention::forward_cached(const Tensor& x, KVCache& cache)  {
+    if (x.shape().back() != embed_) {
+        throw std::runtime_error("Incompatible dimensions with Attention forward");
+    }
+
+    Tensor out = matmul(x, weights_.attn_weight); // (T, embed) * (embed, 3 * embed) -> (T, 3 * embed)
+    out = add(out, weights_.attn_bias);
+    size_t sliceDim = out.shape().size() - 1;
+    Tensor q = out.slice(sliceDim, 0, embed_); // (T, n_embed)
+    Tensor k = out.slice(sliceDim, embed_, 2 * embed_); // (T, n_embed)
+    Tensor v = out.slice(sliceDim, 2 * embed_, 3 * embed_); // (T, n_embed)
+    cache.append(k.contiguous(), v.contiguous());
+    k = cache.read(KVCache::CacheKind::KEY); // (seq_len, n_embed)
+    v = cache.read(KVCache::CacheKind::VALUE);  // (seq_len, n_embed)
+
+    std::vector<size_t> newShape {x.shape()[0], heads_, embed_ / heads_};
+    std::vector<size_t> cachedShape {cache.cached_length(), heads_,  embed_ / heads_};
+    q = q.reshape(newShape).transpose(0, 1); // (n_heads, T, n_embed / n_heads)
+    k = k.reshape(cachedShape).transpose(0, 1); // (n_heads, seq_len, n_embed / n_heads)
+    v = v.reshape(cachedShape).transpose(0, 1); // (n_heads, seq_len, n_embed / n_heads)
+    
+    return attend(x, q, k, v);
+}
+
+Tensor CausalSelfAttention::attend(const Tensor& x, const Tensor& q, const Tensor& k, const Tensor& v) const {
+    Tensor qkt = bmm(q, k.transpose(k.shape().size() - 1,  k.shape().size() - 2)); // (n_heads, T, seq_len)
     qkt = div(qkt, static_cast<float>(std::sqrt(embed_ / heads_)));
     // mask each head
     size_t head_stride = Tensor::numel(qkt.shape()) / heads_;
-    size_t tokens = qkt.shape().back();
-    for (size_t i = 0; i < heads_; ++i) {
-        float* scores = qkt.dataPtr() + (i * head_stride);
-        for (size_t row = 0; row < tokens; ++row) {
-            for (size_t col = 0; col < tokens; ++col) {
-                if (col > row) {
-                    scores[row*tokens + col] = -std::numeric_limits<float>::infinity();
+    size_t tokens = x.shape()[0];
+    if (k.shape()[1] == tokens) { // transpose has (n_heads, seq_len, n_embed / n_heads)
+        for (size_t i = 0; i < heads_; ++i) {
+            float* scores = qkt.dataPtr() + (i * head_stride);
+            for (size_t row = 0; row < tokens; ++row) {
+                for (size_t col = 0; col < tokens; ++col) {
+                    if (col > row) {
+                        scores[row*tokens + col] = -std::numeric_limits<float>::infinity();
+                    }
                 }
             }
         }
     }
-    Tensor attn_weights = softmax(qkt); // (n_heads, T, T)
-    Tensor attn_output = bmm(attn_weights, v); // (n_heads, T, T) * (n_heads, T, n_embed / n_heads) -> (n_heads, T, n_embed / n_heads)
+    
+    Tensor attn_weights = softmax(qkt); // (n_heads, T, seq_len)
+    Tensor attn_output = bmm(attn_weights, v); // (n_heads, T, seq_len) * (n_heads, seq_len, n_embed / n_heads) -> (n_heads, T, n_embed / n_heads)
     attn_output = attn_output.transpose(0, 1); // (T, n_heads, n_embed / n_heads)
     attn_output = attn_output.reshape(std::vector<size_t>{tokens, embed_}); // (T, n_embed)
     attn_output = matmul(attn_output, weights_.proj_weight); // verify that proj weight is in out (T, n_embed)
@@ -93,6 +126,21 @@ Tensor Transformer::forward(const Tensor& x) const {
 
     assert(out.shape() == x.shape());
     out = add(x, attn_.forward(out));
+    assert(out.shape() == x.shape());
+    out = add(out, mlp_.forward(layerNorm(out, ln2_.ln_weight, ln2_.ln_bias)));
+
+    return out;
+}
+
+Tensor Transformer::forward_cached(const Tensor& x, KVCache& cache) {
+    if (x.shape().back() != embed_) {
+        throw std::runtime_error("Incompatible dimensions with transformer forward");
+    }
+
+    Tensor out = layerNorm(x, ln1_.ln_weight, ln1_.ln_bias);
+
+    assert(out.shape() == x.shape());
+    out = add(x, attn_.forward_cached(out, cache));
     assert(out.shape() == x.shape());
     out = add(out, mlp_.forward(layerNorm(out, ln2_.ln_weight, ln2_.ln_bias)));
 
@@ -153,6 +201,7 @@ GPT2 GPT2::load(const std::string& weights) {
 
 GPT2 GPT2::load(const std::unordered_map<std::string, Tensor>& state_dict, const GPT2Config& config) {
     std::vector<Transformer> transformers;
+    std::vector<KVCache> cache;
     for (size_t i = 0; i < config.layers; ++i) {
         LayerNormWeights ln1 {state_dict.at("transformer.h." + std::to_string(i) + ".ln_1.weight"), state_dict.at("transformer.h." + std::to_string(i) + ".ln_1.bias")};
         AttentionWeights attn {state_dict.at("transformer.h." + std::to_string(i) + ".attn.c_attn.weight"), state_dict.at("transformer.h." + std::to_string(i) + ".attn.c_attn.bias"), 
@@ -162,13 +211,16 @@ GPT2 GPT2::load(const std::unordered_map<std::string, Tensor>& state_dict, const
             state_dict.at("transformer.h." + std::to_string(i) + ".mlp.c_proj.weight"), state_dict.at("transformer.h." + std::to_string(i) + ".mlp.c_proj.bias")};
 
         transformers.push_back(Transformer(config.heads, config.embed, TransformerWeights {ln1, attn, ln2, mlp}));
+
+        cache.push_back(KVCache{config.embed, config.block_size});
     }
+
     return GPT2(config.block_size, config.vocab_size, std::move(state_dict.at("transformer.wte.weight")), std::move(state_dict.at("transformer.wpe.weight")), 
-                std::move(state_dict.at("transformer.ln_f.weight")), std::move(state_dict.at("transformer.ln_f.bias")), std::move(transformers));
+                std::move(state_dict.at("transformer.ln_f.weight")), std::move(state_dict.at("transformer.ln_f.bias")), std::move(transformers), std::move(cache));
 }
 
 Tensor GPT2::forward(const Tensor& x) const {
-    if (x.shape()[0] > 1024) {
+    if (x.shape()[0] > block_size_) {
         throw std::runtime_error("Number of tokens exceeds block size");
     }
     Tensor tok_emb = embedding(x, wte_);
@@ -177,14 +229,51 @@ Tensor GPT2::forward(const Tensor& x) const {
     Tensor pos_emb = embedding(pos, wpe_);
     Tensor out = add(tok_emb, pos_emb);
 
-    for (Transformer t : transformers_) {
-        out = t.forward(out);
+    size_t layers = transformers_.size();
+    for (size_t i = 0; i < layers; ++i) {
+        out = transformers_[i].forward(out);
     }
+
     out = layerNorm(out, ln_f_weight_, ln_f_bias_);
-    return matmul(out, wte_.transpose(0,1)); // (T, 768) * (768, 50257) -> (T, 50257)
+    return matmul(out, lm_head); // (T, 768) * (768, 50257) -> (T, 50257)
 }
 
-std::vector<int> GPT2::generate(const std::vector<int>& tokens, size_t max_length) const{
+Tensor GPT2::forward_cached(const Tensor& x) {
+    if (x.shape()[0] > block_size_) {
+        throw std::runtime_error("Number of tokens exceeds block size");
+    }
+    Tensor tok_emb = embedding(x, wte_);
+    Tensor pos {x.shape()};
+    std::iota(pos.dataPtr(), pos.dataPtr() + x.shape()[0], 0);
+    Tensor pos_emb = embedding(pos, wpe_);
+    Tensor out = add(tok_emb, pos_emb);
+    if (cache_[0].cached_length() > 0) {
+        out = out.slice(0, out.shape()[0] - 1, out.shape()[0]);
+    }
+
+    size_t layers = transformers_.size();
+    for (size_t i = 0; i < layers; ++i) {
+        out = transformers_[i].forward_cached(out, cache_[i]);
+    }
+    out = layerNorm(out, ln_f_weight_, ln_f_bias_);
+
+    return matmul(out, lm_head); // (T, 768) * (768, 50257) -> (T, 50257)
+}
+
+/**
+ * need to first run prefill on the thing
+ * then during decode just send only the newest token
+ * for K and V just append the new k and v to the cached values
+ * reuse kv cache from the start of each generation call
+ * is there a way we can just combine prefill with decode?
+ * during forward, we should first try to get any cached things
+ * we would then write to our cache
+ * we then read from our cache and go
+ * doesnt seem like it matters whether we are in prefill or decode
+ * just compute the keys and values and append, it works whether we are in
+ * prefill or decode
+ */
+std::vector<int> GPT2::generate(const std::vector<int>& tokens, size_t max_length, bool use_cache) {
     std::vector<int> output = tokens;
     while (output.size() < block_size_ && output.size() < max_length) {
         // convert tokens to a float Tensor 
@@ -193,10 +282,10 @@ std::vector<int> GPT2::generate(const std::vector<int>& tokens, size_t max_lengt
             tokTensor.dataPtr()[i] = static_cast<float>(output[i]);
         }
         // pass to forward
-        Tensor out = forward(tokTensor);
-
+        Tensor out = (use_cache) ? forward_cached(tokTensor) : forward(tokTensor);
+        
         // take the last dim
-        Tensor lastDim = out.slice(0, output.size()-1, output.size());
+        Tensor lastDim = out.slice(0, out.shape()[0]-1, out.shape()[0]);
 
         // take the max logit as the answer and append to output
         size_t maxIdx = 0;
@@ -211,17 +300,25 @@ std::vector<int> GPT2::generate(const std::vector<int>& tokens, size_t max_lengt
         std::cout << maxIdx << ",";
         std::cout.flush(); 
     }
+    for (KVCache& cache : cache_) {
+        cache.clear();
+    }
     return output;
 }
 
-GPT2::GPT2(size_t block_size, size_t vocab_size, Tensor wte, Tensor wpe, Tensor ln_f_weight, Tensor ln_f_bias, std::vector<Transformer> transformers) 
+/**
+ * Preallocate the memory for the kv cache
+ */
+GPT2::GPT2(size_t block_size, size_t vocab_size, Tensor wte, Tensor wpe, Tensor ln_f_weight, Tensor ln_f_bias, std::vector<Transformer> transformers, std::vector<KVCache> cache) 
     : block_size_{block_size}
     , vocab_size_{vocab_size}
     , wte_{std::move(wte)} 
     , wpe_{std::move(wpe)}
+    , lm_head{wte_.transpose(0,1)}
     , ln_f_weight_{std::move(ln_f_weight)}
     , ln_f_bias_{std::move(ln_f_bias)}
-    , transformers_{std::move(transformers)} {}
+    , transformers_{std::move(transformers)}
+    , cache_{std::move(cache)} {}
 
 }
 

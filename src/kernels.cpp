@@ -405,8 +405,8 @@ void gemm6(const float* a, const float* b, float* out, size_t M, size_t K, size_
     size_t nc = std::max<size_t>(256, N);
     size_t nr = 4;
     size_t mr = 4;
-    float* bPack = new float[kc * nc];
-    float* aPack = new float[mc * kc];
+    float* bPack = new float[((nc + nr - 1) / nr) * nr * kc]; //new float[kc * nc];
+    float* aPack = new float[((mc + mr - 1) / mr) * mr * kc]; //new float[mc * kc];
     // #pragma omp parallel
     // {
     //     #pragma omp single
