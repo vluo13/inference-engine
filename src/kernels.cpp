@@ -209,7 +209,7 @@ void gemm3(const float* a, const float* b, float* out, size_t M, size_t K, size_
                             c30 += a3*b0; c31 += a3*b1; c32 += a3*b2; c33 += a3*b3;
                         }
                         
-                        // write these whores out
+                        // write these out
                         cij[i*N + j]     += c00; cij[i*N + (j+1)]     += c01; cij[i*N + (j+2)]     += c02; cij[i*N + (j+3)]     += c03;
                         cij[(i+1)*N + j] += c10; cij[(i+1)*N + (j+1)] += c11; cij[(i+1)*N + (j+2)] += c12; cij[(i+1)*N + (j+3)] += c13;
                         cij[(i+2)*N + j] += c20; cij[(i+2)*N + (j+1)] += c21; cij[(i+2)*N + (j+2)] += c22; cij[(i+2)*N + (j+3)] += c23;
@@ -291,7 +291,7 @@ void gemm4(const float* a, const float* b, float* out, size_t M, size_t K, size_
                             c20 += a2*b0; c21 += a2*b1; c22 += a2*b2; c23 += a2*b3;
                             c30 += a3*b0; c31 += a3*b1; c32 += a3*b2; c33 += a3*b3;
                         }
-                        // write these whores out
+                        // write these out
                         float* Cj = out + jc;
                         float* Ci = Cj + ic * N;
                         float* cij = Ci + ir * N + jr;
@@ -382,7 +382,7 @@ void gemm5(const float* a, const float* b, float* out, size_t M, size_t K, size_
                             c20 += a2*b0; c21 += a2*b1; c22 += a2*b2; c23 += a2*b3;
                             c30 += a3*b0; c31 += a3*b1; c32 += a3*b2; c33 += a3*b3;
                         }
-                        // write these whores out
+                        // write these out
                         out[std::min(M-1, ic + ir + 0)*N + std::min(N-1, jc + jr + 0)] += c00; out[std::min(M-1, ic + ir + 0)*N + std::min(N-1, jc + jr + 1)] += c01; out[std::min(M-1, ic + ir + 0)*N + std::min(N-1, jc + jr + 2)] += c02; out[std::min(M-1, ic + ir + 0)*N + std::min(N-1, jc + jr + 3)] += c03;
                         out[std::min(M-1, ic + ir + 1)*N + std::min(N-1, jc + jr + 0)] += c10; out[std::min(M-1, ic + ir + 1)*N + std::min(N-1, jc + jr + 1)] += c11; out[std::min(M-1, ic + ir + 1)*N + std::min(N-1, jc + jr + 2)] += c12; out[std::min(M-1, ic + ir + 1)*N + std::min(N-1, jc + jr + 3)] += c13;
                         out[std::min(M-1, ic + ir + 2)*N + std::min(N-1, jc + jr + 0)] += c20; out[std::min(M-1, ic + ir + 2)*N + std::min(N-1, jc + jr + 1)] += c21; out[std::min(M-1, ic + ir + 2)*N + std::min(N-1, jc + jr + 2)] += c22; out[std::min(M-1, ic + ir + 2)*N + std::min(N-1, jc + jr + 3)] += c23;
@@ -470,7 +470,7 @@ void gemm6(const float* a, const float* b, float* out, size_t M, size_t K, size_
                             c2 = vfmaq_laneq_f32(c2, aCol, bRow, 2);
                             c3 = vfmaq_laneq_f32(c3, aCol, bRow, 3);
                         }
-                        // write these whores out
+                        // write these out
                         float cij[4][4];
                         vst1q_f32(cij[0], c0); 
                         vst1q_f32(cij[1], c1); 
