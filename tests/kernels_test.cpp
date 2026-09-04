@@ -1,7 +1,7 @@
 #include <gtest/gtest.h>
 #include "test_utils.h"
 #include "hermes/Tensor.h"
-#include "hermes/kernels.h"
+#include "hermes/ops.h"
 
 #include <cmath>
 #include <limits>
@@ -230,16 +230,14 @@ TEST(Matmul, Square2x2) {
     // A = [[1,2],[3,4]], B = [[5,6],[7,8]] -> [[19,22],[43,50]]
     hermes::Tensor a = makeTensor({2, 2}, {1, 2, 3, 4});
     hermes::Tensor b = makeTensor({2, 2}, {5, 6, 7, 8});
-    hermes::Tensor out = hermes::Tensor::zeros({2, 2});
-    hermes::gemm6(a.dataPtr(), b.dataPtr(), out.dataPtr(), 2, 2, 2);
+    hermes::Tensor out = hermes::matmul(a, b);
     expectTensorEq(makeTensor({2, 2}, {19, 22, 43, 50}), out, 1e-5f);
 }
 
 TEST(Matmul, NonSquare2x3times3x4) {
     hermes::Tensor a = makeTensor({2, 3}, {1, 2, 3, 4, 5, 6});
     hermes::Tensor b = makeTensor({3, 4}, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12});
-    hermes::Tensor out = hermes::Tensor::zeros({2, 4});
-    hermes::gemm6(a.dataPtr(), b.dataPtr(), out.dataPtr(), 2, 3, 4);
+    hermes::Tensor out = hermes::matmul(a, b);
     // Hand-computed A @ B.
     expectTensorEq(makeTensor({2, 4}, {38, 44, 50, 56, 83, 98, 113, 128}), out, 1e-5f);
 }

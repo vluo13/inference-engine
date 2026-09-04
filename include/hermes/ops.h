@@ -5,6 +5,7 @@
 
 namespace hermes {
 
+// Binary ops (broadcast)
 Tensor add(const Tensor& a, const Tensor& b);
 Tensor add(const Tensor& a, float b);
 Tensor add(float a, const Tensor& b);
@@ -17,6 +18,13 @@ Tensor mul(float a, const Tensor& b);
 Tensor div(const Tensor& a, const Tensor& b);
 Tensor div(const Tensor& a, float b);
 Tensor div(float a, const Tensor& b);
+
+// GPT2 specific
+Tensor gelu(const Tensor& a);
+Tensor layerNorm(const Tensor& a, const Tensor& weight, const Tensor& bias, float eps=1e-5f); 
+Tensor softmax(const Tensor& a);
+Tensor matmul(const Tensor& a, const Tensor& b);
+Tensor bmm(const Tensor& a, const Tensor& b);
 
 }
 

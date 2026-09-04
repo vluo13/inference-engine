@@ -1,6 +1,5 @@
 #include <gtest/gtest.h>
 #include "hermes/Tensor.h"
-#include "hermes/ops.h"
 
 TEST(Tensor, ConstructionShape) {
   hermes::Tensor t({2, 3, 4});

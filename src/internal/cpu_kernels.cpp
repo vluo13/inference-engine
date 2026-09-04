@@ -1,4 +1,4 @@
-#include "hermes/kernels.h"
+#include "internal/cpu_kernels.h"
 
 #include <cmath>
 #include <cassert>
@@ -7,14 +7,18 @@
 #include <stdexcept>
 #include <algorithm>
 #include <arm_neon.h>
+#ifdef _OPENMP
 #include <omp.h>
+#endif
 
 #include "hermes/Tensor.h"
 
 namespace hermes {
+
+namespace cpu {
     
 Tensor gelu(const Tensor& a) {
-    Tensor result {a.shape()};
+    Tensor result {a.shape(), a.device()};
     size_t n = Tensor::numel(a.shape());
     constexpr float twoOverPi = 0.7978845608028654f;
     for (size_t i = 0; i < n; ++i) {
@@ -38,7 +42,7 @@ Tensor layerNorm(const Tensor& a, const Tensor& weight, const Tensor& bias, floa
     assert(weight.shape()[0] == bias.shape()[0]);
     
     size_t rows = Tensor::numel(a.shape()) / lastDim;
-    Tensor result(a.shape());
+    Tensor result(a.shape(), a.device());
     std::memcpy(result.dataPtr(), a.dataPtr(), Tensor::numel(a.shape()) * sizeof(float));
     for (size_t i = 0; i < rows; ++i) {
         float sum = 0;
@@ -80,7 +84,7 @@ Tensor softmax(const Tensor& a) {
     size_t lastDim = a.shape().back();
     
     size_t rows = Tensor::numel(a.shape()) / lastDim;
-    Tensor result(a.shape());
+    Tensor result(a.shape(), a.device());
     std::memcpy(result.dataPtr(), a.dataPtr(), Tensor::numel(a.shape()) * sizeof(float));
     for (size_t i = 0; i < rows; ++i) {
         float maxVal = -std::numeric_limits<float>::infinity();
@@ -313,9 +317,9 @@ void gemm4(const float* a, const float* b, float* out, size_t M, size_t K, size_
  * General shapes
  */
 void gemm5(const float* a, const float* b, float* out, size_t M, size_t K, size_t N) {
-    size_t mc = std::max<size_t>(256, M);
-    size_t kc = std::max<size_t>(256, K);
-    size_t nc = std::max<size_t>(256, N);
+    size_t mc = std::min<size_t>(256, M);
+    size_t kc = std::min<size_t>(256, K);
+    size_t nc = std::min<size_t>(256, N);
     size_t nr = 4;
     size_t mr = 4;
     float* bPack = new float[kc * nc];
@@ -396,6 +400,7 @@ void gemm5(const float* a, const float* b, float* out, size_t M, size_t K, size_
     delete[] bPack;
 }
 
+
 /**
  * Vectorization + threading
  */
@@ -405,20 +410,15 @@ void gemm6(const float* a, const float* b, float* out, size_t M, size_t K, size_
     size_t nc = std::max<size_t>(256, N);
     size_t nr = 4;
     size_t mr = 4;
-    float* bPack = new float[((nc + nr - 1) / nr) * nr * kc]; //new float[kc * nc];
-    float* aPack = new float[((mc + mr - 1) / mr) * mr * kc]; //new float[mc * kc];
-    // #pragma omp parallel
-    // {
-    //     #pragma omp single
-    //     printf("GEMM running with %d threads\n", omp_get_num_threads());
-    // }
+    float* bPack = new float[((nc + nr - 1) / nr) * nr * kc]; // round up to the next multiple, guarantees that bPack size is a multiple of nr
+    float* aPack = new float[((mc + mr - 1) / mr) * mr * kc]; // guarantees a multiple of mr
 
     for (size_t jc = 0; jc < N; jc += nc) {
         for (size_t pc = 0; pc < K; pc += kc) {
             // pack b
             // columns are jc to jc + nc - 1
             // rows are pc to pc + kc - 1
-            // how do you pack this ho
+            // how do you pack this
             const float* bBlock = b + (pc * N) + jc;
             size_t dst = 0;
             for (size_t jr = 0; jr < nc; jr += nr) {
@@ -438,7 +438,7 @@ void gemm6(const float* a, const float* b, float* out, size_t M, size_t K, size_
                 // pack stuff into a
                 // rows are ic to ic + mc - 1
                 // columns are pc to pc + kc - 1
-                // how do you pack this ho
+                // how do you pack this
                 const float* aBlock = a + (pc) + (ic * K);
                 dst = 0;
                 for (size_t ir = 0; ir < mc; ir += mr) {
@@ -493,6 +493,144 @@ void gemm6(const float* a, const float* b, float* out, size_t M, size_t K, size_
     delete[] bPack;
 }
 
+
+/**
+ * Larger register tile
+ * 
+ * Additional optimization to skip microkernel for padded values
+ * Also can improve packing by vectorizing + packing
+ */
+void gemm7(const float* a, const float* b, float* out, size_t M, size_t K, size_t N) {
+    size_t mc = std::min<size_t>(256, M);
+    size_t kc = std::min<size_t>(256, K);
+    size_t nc = std::min<size_t>(256, N);
+    constexpr size_t nr = 8;
+    constexpr size_t mr = 8;
+    float* bPack = new float[((nc + nr - 1) / nr) * nr * kc]; // round up to the next multiple, guarantees that bPack size is a multiple of nr
+    float* aPack = new float[((mc + mr - 1) / mr) * mr * kc]; // guarantees a multiple of mr
+
+    for (size_t jc = 0; jc < N; jc += nc) {
+        for (size_t pc = 0; pc < K; pc += kc) {
+            // pack b
+            // columns are jc to jc + nc - 1
+            // rows are pc to pc + kc - 1
+            // how do you pack this
+            const float* bBlock = b + (pc * N) + jc;
+            size_t dst = 0;
+            for (size_t jr = 0; jr < nc; jr += nr) {
+                for (size_t kr = 0; kr < kc; ++kr) {
+                    for (size_t l = 0; l < nr; ++l) {
+                        if (jr + l + jc < N && kr + pc < K) {
+                            bPack[dst++] = bBlock[jr + (kr * N) + l];
+                        }
+                        else {
+                            bPack[dst++] = 0.f;
+                        }
+                    }
+                }
+            }
+
+            for (size_t ic = 0; ic < M; ic += mc) {
+                // pack stuff into a
+                // rows are ic to ic + mc - 1
+                // columns are pc to pc + kc - 1
+                // how do you pack this
+                const float* aBlock = a + (pc) + (ic * K);
+                dst = 0;
+                for (size_t ir = 0; ir < mc; ir += mr) {
+                    for (size_t kr = 0; kr < kc; ++kr) {
+                        for (size_t l = 0; l < mr; ++l) {
+                            if (pc + kr < K && ir + l + ic < M) {
+                                aPack[dst++] = aBlock[ir * K + kr + (l * K)];
+                            }
+                            else {
+                                aPack[dst++] = 0.f;
+                            }
+                        }
+                    }
+                }
+                
+                #pragma omp parallel for collapse(2)
+                for (size_t jr = 0; jr < nc; jr += nr) {
+                    for (size_t ir = 0; ir < mc; ir += mr) {
+                        // each two is a col of the outer product
+                        float32x4_t c0 = vmovq_n_f32(0.f);
+                        float32x4_t c1 = vmovq_n_f32(0.f);
+                        float32x4_t c2 = vmovq_n_f32(0.f);
+                        float32x4_t c3 = vmovq_n_f32(0.f);
+                        float32x4_t c4 = vmovq_n_f32(0.f);
+                        float32x4_t c5 = vmovq_n_f32(0.f);
+                        float32x4_t c6 = vmovq_n_f32(0.f);
+                        float32x4_t c7 = vmovq_n_f32(0.f);
+                        float32x4_t c8 = vmovq_n_f32(0.f);
+                        float32x4_t c9 = vmovq_n_f32(0.f);
+                        float32x4_t c10 = vmovq_n_f32(0.f);
+                        float32x4_t c11 = vmovq_n_f32(0.f);
+                        float32x4_t c12 = vmovq_n_f32(0.f);
+                        float32x4_t c13 = vmovq_n_f32(0.f);
+                        float32x4_t c14 = vmovq_n_f32(0.f);
+                        float32x4_t c15 = vmovq_n_f32(0.f);
+
+                        for (size_t kr = 0; kr < kc; ++kr) {
+                            float32x4_t aCol1 = vld1q_f32(aPack + (ir * kc + kr * mr)); // ir indexes into the row block, kr goes across
+                            float32x4_t aCol2 = vld1q_f32(aPack + (ir * kc + kr * mr) + 4); // + 4 to get the next few floats
+                            float32x4_t bRow1 = vld1q_f32(bPack + (jr * kc + kr * nr));  // jr indexes into the B column
+                            float32x4_t bRow2 = vld1q_f32(bPack + (jr * kc + kr * nr) + 4);  // + 4 for the next 4
+
+                            c0 = vfmaq_laneq_f32(c0, aCol1, bRow1, 0);
+                            c1 = vfmaq_laneq_f32(c1, aCol2, bRow1, 0);
+                            c2 = vfmaq_laneq_f32(c2, aCol1, bRow1, 1);
+                            c3 = vfmaq_laneq_f32(c3, aCol2, bRow1, 1);
+                            c4 = vfmaq_laneq_f32(c4, aCol1, bRow1, 2);
+                            c5 = vfmaq_laneq_f32(c5, aCol2, bRow1, 2);
+                            c6 = vfmaq_laneq_f32(c6, aCol1, bRow1, 3);
+                            c7 = vfmaq_laneq_f32(c7, aCol2, bRow1, 3);
+                            c8 = vfmaq_laneq_f32(c8, aCol1, bRow2, 0);
+                            c9 = vfmaq_laneq_f32(c9, aCol2, bRow2, 0);
+                            c10 = vfmaq_laneq_f32(c10, aCol1, bRow2, 1);
+                            c11 = vfmaq_laneq_f32(c11, aCol2, bRow2, 1);
+                            c12 = vfmaq_laneq_f32(c12, aCol1, bRow2, 2);
+                            c13 = vfmaq_laneq_f32(c13, aCol2, bRow2, 2);
+                            c14 = vfmaq_laneq_f32(c14, aCol1, bRow2, 3);
+                            c15 = vfmaq_laneq_f32(c15, aCol2, bRow2, 3);
+                        }
+
+                        // write these out
+                        float cij[nr][mr];
+                        vst1q_f32(cij[0], c0); 
+                        vst1q_f32(cij[0] + 4, c1); 
+                        vst1q_f32(cij[1], c2); 
+                        vst1q_f32(cij[1] + 4, c3); 
+                        vst1q_f32(cij[2], c4); 
+                        vst1q_f32(cij[2] + 4, c5); 
+                        vst1q_f32(cij[3], c6); 
+                        vst1q_f32(cij[3] + 4, c7); 
+                        vst1q_f32(cij[4], c8); 
+                        vst1q_f32(cij[4] + 4, c9); 
+                        vst1q_f32(cij[5], c10); 
+                        vst1q_f32(cij[5] + 4, c11); 
+                        vst1q_f32(cij[6], c12); 
+                        vst1q_f32(cij[6] + 4, c13); 
+                        vst1q_f32(cij[7], c14); 
+                        vst1q_f32(cij[7] + 4, c15); 
+
+                        for (size_t j = 0; j < nr; ++j) {
+                            for (size_t i = 0; i < mr; ++i) {
+                                if (ic + ir + i < M && jc + jr + j < N) {
+                                    out[(ic + ir + i) * N + (jc + jr + j)] += cij[j][i];
+                                }
+                            }
+                        } 
+                    }
+                }
+            }
+        }
+    }
+    delete[] aPack;
+    delete[] bPack;
+}
+
+
 Tensor matmul(const Tensor& a, const Tensor& b) {
     if (a.shape().size() != 2 || b.shape().size() != 2) {
         throw std::runtime_error("Tensors are not 2D");
@@ -503,10 +641,10 @@ Tensor matmul(const Tensor& a, const Tensor& b) {
 
     std::vector<size_t> resultShape = a.shape();
     resultShape.back() = b.shape().back();
-    Tensor result = Tensor::zeros(resultShape);
+    Tensor result = Tensor::zeros(resultShape, a.device());
     Tensor ac = a.contiguous();
     Tensor bc = b.contiguous();
-    gemm6(ac.dataPtr(), bc.dataPtr(), result.dataPtr(), resultShape[0], ac.shape()[1], resultShape[1]);
+    gemm7(ac.dataPtr(), bc.dataPtr(), result.dataPtr(), resultShape[0], ac.shape()[1], resultShape[1]);
     return result;
 }
 
@@ -532,7 +670,7 @@ Tensor bmm(const Tensor& a, const Tensor& b) {
 
     std::vector<size_t> resultShape = a.shape();
     resultShape.back() = b.shape().back();
-    Tensor result = Tensor::zeros(resultShape);
+    Tensor result = Tensor::zeros(resultShape, a.device());
     Tensor ac = a.contiguous();
     Tensor bc = b.contiguous();
 
@@ -553,4 +691,5 @@ Tensor bmm(const Tensor& a, const Tensor& b) {
     return result;
 }
 
-}
+} // namespace cpu
+} // namespace hermes

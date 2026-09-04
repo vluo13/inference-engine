@@ -4,8 +4,11 @@
 #include <memory>
 
 #include "hermes/Tensor.h"
+#include "hermes/DeviceType.h"
 
 namespace hermes {
+
+struct Storage;
 
 class KVCache {
 public:
@@ -14,17 +17,17 @@ public:
         VALUE
     };
     
-    explicit KVCache(size_t kv_dim, size_t block_size);
+    explicit KVCache(size_t kv_dim, size_t block_size, DeviceType devive = DeviceType::CPU);
     Tensor read(CacheKind kind);
-    bool append(Tensor k, Tensor v);
+    bool append(const Tensor& k, const Tensor& v);
     void clear();
     size_t cached_length();
 private:
     size_t seq_len;
     size_t kv_dim_;
     size_t block_size_;
-    std::shared_ptr<float> key;
-    std::shared_ptr<float> value;
+    std::shared_ptr<Storage> key;
+    std::shared_ptr<Storage> value;
 };
 
 }

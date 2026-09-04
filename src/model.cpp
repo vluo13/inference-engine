@@ -12,7 +12,6 @@
 #include <iostream>
 
 #include "hermes/Tensor.h"
-#include "hermes/kernels.h"
 #include "hermes/ops.h"
 #include "hermes/KVCache.h"
 #include "internal/utils.h"
@@ -147,7 +146,7 @@ Tensor Transformer::forward_cached(const Tensor& x, KVCache& cache) {
     return out;
 }
 
-GPT2 GPT2::load(const std::string& weights) {
+GPT2 GPT2::load(const std::string& weights, DeviceType device) {
     std::ifstream reader(weights, std::ios_base::binary);
     if (!reader) throw std::runtime_error("cannot open " + weights);
 
@@ -188,7 +187,7 @@ GPT2 GPT2::load(const std::string& weights) {
         reader.read(reinterpret_cast<char*>(&offset), sizeof(size_t));
         fpos += sizeof(size_t);
 
-        state_dict.emplace(name, Tensor{shape}); // try empalce/piecewise ctor better?
+        state_dict.try_emplace(name, shape, device); // try empalce/piecewise ctor better?
         tensor_sizes.push_back(std::make_pair(name, sizeof(float) * Tensor::numel(shape)));
     }
 
@@ -196,10 +195,10 @@ GPT2 GPT2::load(const std::string& weights) {
         reader.read(reinterpret_cast<char*>(state_dict.at(name).dataPtr()), static_cast<std::streamsize>(nbytes));
     }
     
-    return load(state_dict, GPT2Config {layers, heads, embed, block_size, vocab_size});
+    return load(state_dict, GPT2Config {layers, heads, embed, block_size, vocab_size}, device);
 }
 
-GPT2 GPT2::load(const std::unordered_map<std::string, Tensor>& state_dict, const GPT2Config& config) {
+GPT2 GPT2::load(const std::unordered_map<std::string, Tensor>& state_dict, const GPT2Config& config, DeviceType device) {
     std::vector<Transformer> transformers;
     std::vector<KVCache> cache;
     for (size_t i = 0; i < config.layers; ++i) {
@@ -212,11 +211,11 @@ GPT2 GPT2::load(const std::unordered_map<std::string, Tensor>& state_dict, const
 
         transformers.push_back(Transformer(config.heads, config.embed, TransformerWeights {ln1, attn, ln2, mlp}));
 
-        cache.push_back(KVCache{config.embed, config.block_size});
+        cache.push_back(KVCache{config.embed, config.block_size, device});
     }
 
     return GPT2(config.block_size, config.vocab_size, std::move(state_dict.at("transformer.wte.weight")), std::move(state_dict.at("transformer.wpe.weight")), 
-                std::move(state_dict.at("transformer.ln_f.weight")), std::move(state_dict.at("transformer.ln_f.bias")), std::move(transformers), std::move(cache));
+                std::move(state_dict.at("transformer.ln_f.weight")), std::move(state_dict.at("transformer.ln_f.bias")), std::move(transformers), std::move(cache), device);
 }
 
 Tensor GPT2::forward(const Tensor& x) const {
@@ -224,7 +223,7 @@ Tensor GPT2::forward(const Tensor& x) const {
         throw std::runtime_error("Number of tokens exceeds block size");
     }
     Tensor tok_emb = embedding(x, wte_);
-    Tensor pos {x.shape()};
+    Tensor pos {x.shape(), device_};
     std::iota(pos.dataPtr(), pos.dataPtr() + x.shape()[0], 0);
     Tensor pos_emb = embedding(pos, wpe_);
     Tensor out = add(tok_emb, pos_emb);
@@ -243,7 +242,7 @@ Tensor GPT2::forward_cached(const Tensor& x) {
         throw std::runtime_error("Number of tokens exceeds block size");
     }
     Tensor tok_emb = embedding(x, wte_);
-    Tensor pos {x.shape()};
+    Tensor pos {x.shape(), device_};
     std::iota(pos.dataPtr(), pos.dataPtr() + x.shape()[0], 0);
     Tensor pos_emb = embedding(pos, wpe_);
     Tensor out = add(tok_emb, pos_emb);
@@ -277,7 +276,7 @@ std::vector<int> GPT2::generate(const std::vector<int>& tokens, size_t max_lengt
     std::vector<int> output = tokens;
     while (output.size() < block_size_ && output.size() < max_length) {
         // convert tokens to a float Tensor 
-        Tensor tokTensor {std::vector<size_t>{output.size()}};
+        Tensor tokTensor {std::vector<size_t>{output.size()}, device_};
         for (size_t i = 0; i < output.size(); ++i) {
             tokTensor.dataPtr()[i] = static_cast<float>(output[i]);
         }
@@ -309,16 +308,17 @@ std::vector<int> GPT2::generate(const std::vector<int>& tokens, size_t max_lengt
 /**
  * Preallocate the memory for the kv cache
  */
-GPT2::GPT2(size_t block_size, size_t vocab_size, Tensor wte, Tensor wpe, Tensor ln_f_weight, Tensor ln_f_bias, std::vector<Transformer> transformers, std::vector<KVCache> cache) 
+GPT2::GPT2(size_t block_size, size_t vocab_size, Tensor wte, Tensor wpe, Tensor ln_f_weight, Tensor ln_f_bias, std::vector<Transformer> transformers, std::vector<KVCache> cache, DeviceType device) 
     : block_size_{block_size}
     , vocab_size_{vocab_size}
     , wte_{std::move(wte)} 
     , wpe_{std::move(wpe)}
-    , lm_head{wte_.transpose(0,1)}
+    , lm_head{wte_.transpose(0,1).contiguous()}
     , ln_f_weight_{std::move(ln_f_weight)}
     , ln_f_bias_{std::move(ln_f_bias)}
     , transformers_{std::move(transformers)}
-    , cache_{std::move(cache)} {}
+    , cache_{std::move(cache)} 
+    , device_{device} {}
 
 }
 

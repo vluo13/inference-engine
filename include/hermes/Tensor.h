@@ -4,19 +4,23 @@
 #include <memory>
 #include <vector>
 
+#include "hermes/DeviceType.h"
+
 namespace hermes {
-    
+
+struct Storage;
+
 class Tensor 
 {
 public: 
     // Constructors
-    explicit Tensor(const std::vector<size_t>& shape);
-    explicit Tensor(std::vector<size_t>&& shape);
-    Tensor(std::shared_ptr<float> data, const std::vector<size_t>& shape);
+    explicit Tensor(const std::vector<size_t>& shape, DeviceType device = DeviceType::CPU);
+    explicit Tensor(std::vector<size_t>&& shape, DeviceType device = DeviceType::CPU);
+    Tensor(std::shared_ptr<Storage> storage, const std::vector<size_t>& shape);
     
     // Factory
-    static Tensor zeros(const std::vector<size_t>& shape);
-    static Tensor ones(const std::vector<size_t>& shape);
+    static Tensor zeros(const std::vector<size_t>& shape, DeviceType device = DeviceType::CPU);
+    static Tensor ones(const std::vector<size_t>& shape, DeviceType device = DeviceType::CPU);
 
     // Tensor Operaetions
     Tensor reshape(std::vector<size_t> newShape) const;
@@ -30,6 +34,9 @@ public:
     const std::vector<size_t>& strides() const;
     bool isContiguous() const;
     Tensor contiguous() const;
+    DeviceType device() const;
+    const Storage& storage() const;
+    size_t offset() const;
 
     static size_t numel(const std::vector<size_t>& shape);
     static size_t linearIndex(const std::vector<size_t>& indices, const std::vector<size_t>& strides);
@@ -38,14 +45,14 @@ public:
     static std::vector<size_t> computeBroadcastShape(const std::vector<size_t>& ashape, const std::vector<size_t>& bshape);
 
 private:
-    std::shared_ptr<float> data_;
+    std::shared_ptr<Storage> storage_;
     std::vector<size_t> shape_;
     std::vector<size_t> strides_;
     size_t offset_ {0};
     
-    Tensor(std::shared_ptr<float> data, std::vector<size_t> shape, std::vector<size_t> strides, size_t offset);
+    Tensor(std::shared_ptr<Storage> storage, std::vector<size_t> shape, std::vector<size_t> strides, size_t offset);
 };
 
-}
+} // namespace hermes
 
 #endif

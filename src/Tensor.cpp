@@ -5,23 +5,27 @@
 #include <algorithm>
 #include <cstdlib>
 #include <stdexcept>
+#include <utility>
 
+#include "hermes/DeviceType.h"
 #include "internal/utils.h"
+#include "internal/Allocator.h"
+#include "internal/Storage.h"
 
 namespace hermes {
 
-Tensor::Tensor(const std::vector<size_t>& shape) 
-    : data_{allocate(shape)}
+Tensor::Tensor(const std::vector<size_t>& shape, DeviceType device) 
+    : storage_{alloc::get(device).allocate(numel(shape) * sizeof(float))}
     , shape_{shape}
     , strides_{computeStrides(shape_)} {}
 
-Tensor::Tensor(std::vector<size_t>&& shape) 
-    : data_{allocate(shape)}
+Tensor::Tensor(std::vector<size_t>&& shape, DeviceType device) 
+    : storage_{alloc::get(device).allocate(numel(shape) * sizeof(float))}
     , shape_{std::move(shape)}
     , strides_{computeStrides(shape_)} {}
 
-Tensor::Tensor(std::shared_ptr<float> data, const std::vector<size_t>& shape)
-    : data_{data}
+Tensor::Tensor(std::shared_ptr<Storage> storage, const std::vector<size_t>& shape)
+    : storage_{storage}
     , shape_{shape}
     , strides_{computeStrides(shape_)} {}
     
@@ -31,8 +35,8 @@ Tensor::Tensor(std::shared_ptr<float> data, const std::vector<size_t>& shape)
  * @param shape 
  * @return Tensor 
  */
-Tensor Tensor::zeros(const std::vector<size_t>& shape) {
-    Tensor result {shape};
+Tensor Tensor::zeros(const std::vector<size_t>& shape, DeviceType device) {
+    Tensor result {shape, device};
     size_t count = numel(shape);
     
     std::fill_n(result.dataPtr(), count, 0.0f);
@@ -46,8 +50,8 @@ Tensor Tensor::zeros(const std::vector<size_t>& shape) {
  * @param shape 
  * @return Tensor 
  */
-Tensor Tensor::ones(const std::vector<size_t>& shape) {
-    Tensor result {shape};
+Tensor Tensor::ones(const std::vector<size_t>& shape, DeviceType device) {
+    Tensor result {shape, device};
     size_t count = numel(shape);
     
     std::fill_n(result.dataPtr(), count, 1.0f);
@@ -66,7 +70,7 @@ Tensor Tensor::reshape(std::vector<size_t> newShape) const {
 
     if (isContiguous()) {
         std::vector<size_t> newStrides = computeStrides(newShape);
-        return Tensor {data_, std::move(newShape), std::move(newStrides), offset_};
+        return Tensor {storage_, std::move(newShape), std::move(newStrides), offset_};
     }
     else {
         return contiguous().reshape(std::move(newShape));
@@ -79,7 +83,7 @@ Tensor Tensor::transpose(size_t dim0, size_t dim1) const {
     std::vector<size_t> newStrides = strides_;
     std::swap(newStrides[dim0], newStrides[dim1]);
     
-    return Tensor {data_, std::move(newShape), std::move(newStrides), offset_};
+    return Tensor {storage_, std::move(newShape), std::move(newStrides), offset_};
 }
 
 Tensor Tensor::slice(size_t dim, size_t start, size_t end) const {
@@ -92,7 +96,7 @@ Tensor Tensor::slice(size_t dim, size_t start, size_t end) const {
     std::vector<size_t> newShape = shape_;
     newShape[dim] = end - start;
     size_t newOffset = offset_ + (strides_[dim] * start);
-    return Tensor {data_, std::move(newShape), strides_, newOffset};
+    return Tensor {storage_, std::move(newShape), strides_, newOffset};
 }
 
 float& Tensor::at(const std::vector<size_t>& indices) {
@@ -116,11 +120,11 @@ float Tensor::at(const std::vector<size_t>& indices) const {
 }
 
 float* Tensor::dataPtr() {
-    return data_.get() + offset_;
+    return storage_->data + offset_;
 }
 
 const float* Tensor::dataPtr() const {
-    return data_.get() + offset_;
+    return storage_->data + offset_;
 }
 
 const std::vector<size_t>& Tensor::shape() const { 
@@ -148,7 +152,7 @@ Tensor Tensor::contiguous() const {
     if (isContiguous()) {
         return *this;
     }
-    Tensor result {shape_};
+    Tensor result {shape_, storage_->device};
 
     size_t ndim = shape_.size();
     size_t count = numel(shape_);
@@ -161,6 +165,18 @@ Tensor Tensor::contiguous() const {
     }
 
     return result;
+}
+
+DeviceType Tensor::device() const {
+    return storage_->device;
+}
+
+const Storage& Tensor::storage() const {
+    return *storage_.get();
+}
+
+size_t Tensor::offset() const {
+    return offset_;
 }
 
 /**
@@ -268,15 +284,15 @@ std::vector<size_t> Tensor::computeBroadcastShape(const std::vector<size_t>& ash
 /**
  * @brief Private constructor for Tensor class
  * 
- * @param data 
+ * @param storage 
  * @param shape 
  * @param strides 
  * @param offset 
  */
-Tensor::Tensor(std::shared_ptr<float> data, std::vector<size_t> shape, std::vector<size_t> strides, size_t offset)
-    : data_(data)
-    , shape_(shape)
-    , strides_(strides)
+Tensor::Tensor(std::shared_ptr<Storage> storage, std::vector<size_t> shape, std::vector<size_t> strides, size_t offset)
+    : storage_{std::move(storage)}
+    , shape_{std::move(shape)}
+    , strides_{std::move(strides)}
     , offset_(offset) {}
     
 }

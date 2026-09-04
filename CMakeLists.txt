@@ -8,25 +8,30 @@ project(inference-engine LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# default to an optimized build
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 option(ENABLE_SANITIZERS "Build with AddressSanitizer + UndefinedBehaviorSanitizer" OFF)
 if(ENABLE_SANITIZERS)
   set(SANITIZER_FLAGS
     -fsanitize=address,undefined
     -fsanitize-address-use-after-scope
     -fno-omit-frame-pointer
-    -fno-sanitize-recover=all  
+    -fno-sanitize-recover=all
     -g)
   add_compile_options(${SANITIZER_FLAGS})
   add_link_options(-fsanitize=address,undefined)
 endif()
 
 if(APPLE)
-    execute_process(COMMAND brew --prefix libomp
-                    OUTPUT_VARIABLE LIBOMP_PREFIX
-                    OUTPUT_STRIP_TRAILING_WHITESPACE)
-    set(OpenMP_CXX_FLAGS "-Xpreprocessor -fopenmp -I${LIBOMP_PREFIX}/include")
-    set(OpenMP_CXX_LIB_NAMES "omp")
-    set(OpenMP_omp_LIBRARY "${LIBOMP_PREFIX}/lib/libomp.dylib")
+  execute_process(COMMAND brew --prefix libomp
+                  OUTPUT_VARIABLE LIBOMP_PREFIX
+                  OUTPUT_STRIP_TRAILING_WHITESPACE)
+  set(OpenMP_CXX_FLAGS "-Xpreprocessor -fopenmp -I${LIBOMP_PREFIX}/include")
+  set(OpenMP_CXX_LIB_NAMES "omp")
+  set(OpenMP_omp_LIBRARY "${LIBOMP_PREFIX}/lib/libomp.dylib")
 endif()
 
 find_package(OpenMP REQUIRED)
@@ -48,13 +53,67 @@ set(HERMES_WARNINGS
   -Wnon-virtual-dtor)
 
 # create tensor library
-add_library(hermes src/Tensor.cpp include/hermes/Tensor.h src/ops.cpp include/hermes/ops.h  src/internal/utils.h src/internal/utils.cpp src/kernels.cpp include/hermes/kernels.h include/hermes/model.h src/model.cpp include/hermes/KVCache.h src/KVCache.cpp)
-target_include_directories(hermes 
+add_library(hermes
+  # Public API
+  include/hermes/Tensor.h
+  include/hermes/ops.h
+  include/hermes/kernels.h
+  include/hermes/model.h
+  include/hermes/KVCache.h
+  include/hermes/DeviceType.h
+
+  # Core
+  src/Tensor.cpp
+  src/ops.cpp
+  src/model.cpp
+  src/KVCache.cpp
+  src/internal/utils.h
+  src/internal/utils.cpp
+
+  # Storage + allocators
+  src/internal/Storage.h
+  src/internal/Storage.cpp
+  src/internal/Allocator.h
+  src/internal/Allocator.cpp
+  src/internal/CPUAllocator.h
+  src/internal/CPUAllocator.cpp
+
+  # Backends
+  src/internal/Backend.h
+  src/internal/Backend.cpp
+  src/internal/CPUBackend.cpp
+
+  # CPU implementations
+  src/internal/cpu_kernels.h
+  src/internal/cpu_kernels.cpp
+  src/internal/cpu_binary_ops.cpp
+)
+target_include_directories(hermes
   PUBLIC include
   PRIVATE src
 )
 target_compile_options(hermes PRIVATE ${HERMES_WARNINGS})
 target_link_libraries(hermes PRIVATE OpenMP::OpenMP_CXX)
+
+# Metal (Apple only)
+if(APPLE)
+  enable_language(OBJCXX)
+  target_sources(hermes PRIVATE
+    src/internal/MetalAllocator.mm
+    src/internal/MetalBackend.mm
+  )
+  # ARC for Objective-C++ files; __bridge casts are C-style by necessity
+  target_compile_options(hermes PRIVATE
+    $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>
+    $<$<COMPILE_LANGUAGE:OBJCXX>:-Wno-old-style-cast>
+  )
+  # PUBLIC so executables linking the static library also link the frameworks
+  target_link_libraries(hermes PUBLIC
+    "-framework Metal"
+    "-framework MetalPerformanceShaders"
+    "-framework Foundation"
+  )
+endif()
 
 # Download GTest
 include(FetchContent)
@@ -70,7 +129,7 @@ enable_testing()
 add_executable(
   hermes_test
   tests/tensor_test.cpp
-  tests/ops_test.cpp
+  tests/binary_ops_test.cpp
   tests/kernels_test.cpp
   tests/test_utils.h
   tests/model_test.cpp
@@ -86,7 +145,7 @@ target_compile_options(hermes_test PRIVATE ${HERMES_WARNINGS})
 
 add_executable(
   generate
-  test.cpp
+  run_gpt2.cpp
 )
 target_link_libraries(
   generate
