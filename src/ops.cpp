@@ -1,7 +1,6 @@
 #include "hermes/ops.h"
 
 #include <iostream>
-#include "hermes/DeviceType.h"
 
 #include "hermes/Tensor.h"
 #include "internal/utils.h"
@@ -75,20 +74,38 @@ Tensor softmax(const Tensor& a) {
 
 Tensor matmul(const Tensor& a, const Tensor& b) {
     checkSameDevice(a, b, "matmul");
-    // if (a.device() == DeviceType::METAL) {
-    //     std::cout << "metal" << std::endl;
-    //     std::cout.flush(); 
-    // }
-    // else {
-    //     std::cout << "cpu" << std::endl;
-    //     std::cout.flush(); 
-    // }
     return backend::get(a.device()).matmul(a, b);
 }
 
 Tensor bmm(const Tensor& a, const Tensor& b) {
     checkSameDevice(a, b, "matmul");
     return backend::get(a.device()).bmm(a, b);
+}
+
+size_t argmax(Tensor logits, size_t vocab_size) {
+    return backend::get(logits.device()).argmax(logits, vocab_size);
+}
+
+Tensor copy(const Tensor& src, DeviceType to) {
+    DeviceType from = src.device();
+
+    if (from == to) { // same device: shares storage
+        return src;
+    }
+    if (from != DeviceType::CPU && to != DeviceType::CPU) { // device -> host -> device
+        return copy(copy(src, DeviceType::CPU), to);
+    }
+
+    Tensor in = src.contiguous(); // dst is not aware of transpose
+    Tensor dst(in.shape(), to);
+
+    if (from == DeviceType::CPU) { // host -> device
+        backend::get(to).copyFromHost(dst, in);
+    }
+    else { // device -> host
+        backend::get(from).copyToHost(in, dst);
+    }
+    return dst;
 }
 
 

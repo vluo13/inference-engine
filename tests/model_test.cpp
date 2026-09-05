@@ -6,6 +6,7 @@
 #include "test_utils.h"
 #include "hermes/Tensor.h"
 #include "hermes/model.h"
+#include "hermes/ops.h"
 
 namespace {
 
@@ -14,7 +15,19 @@ hermes::GPT2& model() {
     static hermes::GPT2 m = hermes::GPT2::load(
         "/Users/vincentluo/projects/inference-engine/weights/weights.bin");
     return m;
-} 
+}
+
+hermes::GPT2& metalModel() {
+    static hermes::GPT2 m = hermes::GPT2::load(
+        "/Users/vincentluo/projects/inference-engine/weights/weights.bin", hermes::DeviceType::METAL);
+    return m;
+}
+
+// The kv cache lives inside the shared model, so start every cached test from
+// an empty one. generate() with no room to generate just clears the cache.
+void resetCache(hermes::GPT2& m) {
+    m.generate(std::vector<int>{0}, 0);
+}
 
 hermes::Tensor toTensor(const std::vector<int>& tokens) {
     hermes::Tensor t{std::vector<size_t>{tokens.size()}};
@@ -68,3 +81,124 @@ TEST(GPT2Forward, ThrowsBeyondBlockSize) {
     // silently read out of bounds.
     EXPECT_THROW(model().forward(makeSeq(1025)), std::runtime_error);
 }
+
+TEST(GPT2ForwardCached, Prompt8) {
+    resetCache(model());
+    std::vector<int> tokens = {15496, 11, 314, 1101, 257, 3303, 2746, 11};
+    hermes::Tensor expected = loadTensor(
+        TENSOR_DIR"logits_prompt8.bin");
+    hermes::Tensor out = model().forward_cached(toTensor(tokens));
+    expectTensorEq(expected, out, 1e-3f);
+}
+
+TEST(GPT2ForwardCached, SingleToken) {
+    resetCache(model());
+    std::vector<int> tokens = {15496};
+    hermes::Tensor expected = loadTensor(
+        TENSOR_DIR"logits_single.bin");
+    hermes::Tensor out = model().forward_cached(toTensor(tokens));
+    expectTensorEq(expected, out, 1e-3f);
+}
+
+TEST(GPT2ForwardCached, Long300) {
+    resetCache(model());
+    hermes::Tensor expected = loadTensor(
+        TENSOR_DIR"logits_long300.bin");
+    hermes::Tensor out = model().forward_cached(makeSeq(300));
+    expectTensorEq(expected, out, 1e-3f);
+}
+
+TEST(GPT2ForwardCached, MaxBlockSize) {
+    resetCache(model());
+    hermes::Tensor expected = loadTensor(
+        TENSOR_DIR"logits_max1024.bin");
+    hermes::Tensor out = model().forward_cached(makeSeq(1024));
+    expectTensorEq(expected, out, 1e-3f);
+}
+
+TEST(GPT2ForwardCached, ThrowsBeyondBlockSize) {
+    resetCache(model());
+    EXPECT_THROW(model().forward_cached(makeSeq(1025)), std::runtime_error);
+}
+
+#ifdef __APPLE__
+
+TEST(GPT2ForwardMetal, Prompt8) {
+    
+    std::vector<int> tokens = {15496, 11, 314, 1101, 257, 3303, 2746, 11};
+    hermes::Tensor expected = loadTensor(
+        TENSOR_DIR"logits_prompt8.bin");
+    hermes::Tensor out = metalModel().forward(hermes::copy(toTensor(tokens), hermes::DeviceType::METAL));
+    expectTensorEq(expected, hermes::copy(out, hermes::DeviceType::CPU), 1e-3f);
+}
+
+TEST(GPT2ForwardMetal, SingleToken) {
+    
+    std::vector<int> tokens = {15496};
+    hermes::Tensor expected = loadTensor(
+        TENSOR_DIR"logits_single.bin");
+    hermes::Tensor out = metalModel().forward(hermes::copy(toTensor(tokens), hermes::DeviceType::METAL));
+    expectTensorEq(expected, hermes::copy(out, hermes::DeviceType::CPU), 1e-3f);
+}
+
+TEST(GPT2ForwardMetal, Long300) {
+    
+    hermes::Tensor expected = loadTensor(
+        TENSOR_DIR"logits_long300.bin");
+    hermes::Tensor out = metalModel().forward(hermes::copy(makeSeq(300), hermes::DeviceType::METAL));
+    expectTensorEq(expected, hermes::copy(out, hermes::DeviceType::CPU), 1e-3f);
+}
+
+TEST(GPT2ForwardMetal, MaxBlockSize) {
+    
+    hermes::Tensor expected = loadTensor(
+        TENSOR_DIR"logits_max1024.bin");
+    hermes::Tensor out = metalModel().forward(hermes::copy(makeSeq(1024), hermes::DeviceType::METAL));
+    expectTensorEq(expected, hermes::copy(out, hermes::DeviceType::CPU), 1e-3f);
+}
+
+TEST(GPT2ForwardMetal, ThrowsBeyondBlockSize) {
+    
+    EXPECT_THROW(metalModel().forward(hermes::copy(makeSeq(1025), hermes::DeviceType::METAL)), std::runtime_error);
+}
+
+TEST(GPT2ForwardMetalCached, Prompt8) {
+    resetCache(metalModel());
+    std::vector<int> tokens = {15496, 11, 314, 1101, 257, 3303, 2746, 11};
+    hermes::Tensor expected = loadTensor(
+        TENSOR_DIR"logits_prompt8.bin");
+    hermes::Tensor out = metalModel().forward_cached(hermes::copy(toTensor(tokens), hermes::DeviceType::METAL));
+    expectTensorEq(expected, hermes::copy(out, hermes::DeviceType::CPU), 1e-3f);
+}
+
+TEST(GPT2ForwardMetalCached, SingleToken) {
+    resetCache(metalModel());
+    std::vector<int> tokens = {15496};
+    hermes::Tensor expected = loadTensor(
+        TENSOR_DIR"logits_single.bin");
+    hermes::Tensor out = metalModel().forward_cached(hermes::copy(toTensor(tokens), hermes::DeviceType::METAL));
+    expectTensorEq(expected, hermes::copy(out, hermes::DeviceType::CPU), 1e-3f);
+}
+
+TEST(GPT2ForwardMetalCached, Long300) {
+    resetCache(metalModel());
+    hermes::Tensor expected = loadTensor(
+        TENSOR_DIR"logits_long300.bin");
+    hermes::Tensor out = metalModel().forward_cached(hermes::copy(makeSeq(300), hermes::DeviceType::METAL));
+    expectTensorEq(expected, hermes::copy(out, hermes::DeviceType::CPU), 1e-3f);
+}
+
+TEST(GPT2ForwardMetalCached, MaxBlockSize) {
+    resetCache(metalModel());
+    hermes::Tensor expected = loadTensor(
+        TENSOR_DIR"logits_max1024.bin");
+    hermes::Tensor out = metalModel().forward_cached(hermes::copy(makeSeq(1024), hermes::DeviceType::METAL));
+    expectTensorEq(expected, hermes::copy(out, hermes::DeviceType::CPU), 1e-3f);
+}
+
+TEST(GPT2ForwardMetalCached, ThrowsBeyondBlockSize) {
+    resetCache(metalModel());
+    EXPECT_THROW(metalModel().forward_cached(hermes::copy(makeSeq(1025), hermes::DeviceType::METAL)), std::runtime_error);
+}
+
+#endif // __APPLE__

@@ -685,7 +685,7 @@ Tensor bmm(const Tensor& a, const Tensor& b) {
         size_t aOffset = i * aElems;
         size_t bOffset = i * bElems;
         size_t resultOffset = i * outElems;
-        gemm6(ac.dataPtr() + aOffset, bc.dataPtr() + bOffset, result.dataPtr() + resultOffset, M, K, N);
+        gemm7(ac.dataPtr() + aOffset, bc.dataPtr() + bOffset, result.dataPtr() + resultOffset, M, K, N);
     }
     
     return result;

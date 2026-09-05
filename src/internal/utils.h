@@ -9,7 +9,6 @@
 namespace hermes {
 
 void incrementOdometer(std::vector<size_t>& indices, const std::vector<size_t>& shape, size_t ndim);
-Tensor embedding(const Tensor& x, const Tensor& table);
 void checkSameDevice(const Tensor& a, const Tensor& b, std::string_view op);
 
 }

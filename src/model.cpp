@@ -14,7 +14,7 @@
 #include "hermes/Tensor.h"
 #include "hermes/ops.h"
 #include "hermes/KVCache.h"
-#include "internal/utils.h"
+#include "internal/Backend.h"
 
 namespace hermes {
 
@@ -84,19 +84,9 @@ Tensor CausalSelfAttention::attend(const Tensor& x, const Tensor& q, const Tenso
     Tensor qkt = bmm(q, k.transpose(k.shape().size() - 1,  k.shape().size() - 2)); // (n_heads, T, seq_len)
     qkt = div(qkt, static_cast<float>(std::sqrt(embed_ / heads_)));
     // mask each head
-    size_t head_stride = Tensor::numel(qkt.shape()) / heads_;
     size_t tokens = x.shape()[0];
-    if (k.shape()[1] == tokens) { // transpose has (n_heads, seq_len, n_embed / n_heads)
-        for (size_t i = 0; i < heads_; ++i) {
-            float* scores = qkt.dataPtr() + (i * head_stride);
-            for (size_t row = 0; row < tokens; ++row) {
-                for (size_t col = 0; col < tokens; ++col) {
-                    if (col > row) {
-                        scores[row*tokens + col] = -std::numeric_limits<float>::infinity();
-                    }
-                }
-            }
-        }
+    if (k.shape()[1] == tokens) { // transpose has (n_heads, seq_len, n_embed / n_heads), don't mask in decode
+        backend::get(qkt.device()).mask(qkt);
     }
     
     Tensor attn_weights = softmax(qkt); // (n_heads, T, seq_len)
@@ -146,7 +136,7 @@ Tensor Transformer::forward_cached(const Tensor& x, KVCache& cache) {
     return out;
 }
 
-GPT2 GPT2::load(const std::string& weights, DeviceType device) {
+GPT2 GPT2::load(const std::string& weights, DeviceType device) { // needs to copy the data to device, since its reading into cpu
     std::ifstream reader(weights, std::ios_base::binary);
     if (!reader) throw std::runtime_error("cannot open " + weights);
 
@@ -192,12 +182,16 @@ GPT2 GPT2::load(const std::string& weights, DeviceType device) {
     }
 
     for (const auto& [name, nbytes] : tensor_sizes) {
-        reader.read(reinterpret_cast<char*>(state_dict.at(name).dataPtr()), static_cast<std::streamsize>(nbytes));
+        Tensor& dst = state_dict.at(name); 
+        Tensor host {dst.shape()}; // read on the CPU first
+        reader.read(reinterpret_cast<char*>(host.dataPtr()), static_cast<std::streamsize>(nbytes));
+        backend::get(device).copyFromHost(dst, host);
     }
     
     return load(state_dict, GPT2Config {layers, heads, embed, block_size, vocab_size}, device);
 }
 
+// state_dict tensors must have the same device as device param
 GPT2 GPT2::load(const std::unordered_map<std::string, Tensor>& state_dict, const GPT2Config& config, DeviceType device) {
     std::vector<Transformer> transformers;
     std::vector<KVCache> cache;
@@ -222,10 +216,11 @@ Tensor GPT2::forward(const Tensor& x) const {
     if (x.shape()[0] > block_size_) {
         throw std::runtime_error("Number of tokens exceeds block size");
     }
-    Tensor tok_emb = embedding(x, wte_);
-    Tensor pos {x.shape(), device_};
-    std::iota(pos.dataPtr(), pos.dataPtr() + x.shape()[0], 0);
-    Tensor pos_emb = embedding(pos, wpe_);
+    Tensor tok_emb = backend::get(x.device()).embedding(x, wte_);
+    Tensor pos_h {x.shape()};;
+    std::iota(pos_h.dataPtr(), pos_h.dataPtr() + x.shape()[0], 0);
+    Tensor pos_d = copy(pos_h, device_);
+    Tensor pos_emb = backend::get(x.device()).embedding(pos_d, wpe_);
     Tensor out = add(tok_emb, pos_emb);
 
     size_t layers = transformers_.size();
@@ -241,10 +236,11 @@ Tensor GPT2::forward_cached(const Tensor& x) {
     if (x.shape()[0] > block_size_) {
         throw std::runtime_error("Number of tokens exceeds block size");
     }
-    Tensor tok_emb = embedding(x, wte_);
-    Tensor pos {x.shape(), device_};
-    std::iota(pos.dataPtr(), pos.dataPtr() + x.shape()[0], 0);
-    Tensor pos_emb = embedding(pos, wpe_);
+    Tensor tok_emb = backend::get(x.device()).embedding(x, wte_);
+    Tensor pos_h {x.shape()};
+    std::iota(pos_h.dataPtr(), pos_h.dataPtr() + x.shape()[0], 0); 
+    Tensor pos_d = copy(pos_h, device_);
+    Tensor pos_emb = backend::get(x.device()).embedding(pos_d, wpe_);
     Tensor out = add(tok_emb, pos_emb);
     if (cache_[0].cached_length() > 0) {
         out = out.slice(0, out.shape()[0] - 1, out.shape()[0]);
@@ -274,27 +270,24 @@ Tensor GPT2::forward_cached(const Tensor& x) {
  */
 std::vector<int> GPT2::generate(const std::vector<int>& tokens, size_t max_length, bool use_cache) {
     std::vector<int> output = tokens;
-    while (output.size() < block_size_ && output.size() < max_length) {
+    while (output.size() < block_size_ && output.size() < max_length) { // keep output on host
         // convert tokens to a float Tensor 
-        Tensor tokTensor {std::vector<size_t>{output.size()}, device_};
+        Tensor tokTensor_h {std::vector<size_t>{output.size()}};
         for (size_t i = 0; i < output.size(); ++i) {
-            tokTensor.dataPtr()[i] = static_cast<float>(output[i]);
+            tokTensor_h.dataPtr()[i] = static_cast<float>(output[i]);
         }
+        
+        // copy from host to device (no copy if device_ is cpu)
+        Tensor tokTensor_d = copy(tokTensor_h, device_);
+
         // pass to forward
-        Tensor out = (use_cache) ? forward_cached(tokTensor) : forward(tokTensor);
+        Tensor out = (use_cache) ? forward_cached(tokTensor_d) : forward(tokTensor_d);
         
         // take the last dim
         Tensor lastDim = out.slice(0, out.shape()[0]-1, out.shape()[0]);
 
         // take the max logit as the answer and append to output
-        size_t maxIdx = 0;
-        float maxLogit = lastDim.dataPtr()[0];
-        for (size_t i = 1; i < vocab_size_; ++i) {
-            if (lastDim.dataPtr()[i] > maxLogit) {
-                maxIdx = i;
-                maxLogit = lastDim.dataPtr()[i];
-            }
-        }
+        size_t maxIdx = argmax(lastDim, vocab_size_);
         output.push_back(static_cast<int>(maxIdx));
         std::cout << maxIdx << ",";
         std::cout.flush(); 

@@ -12,9 +12,11 @@ Allocator& get(DeviceType device) {
     if (device == DeviceType::CPU) {
         return cpu();
     }
+#ifdef __APPLE__
     else if (device == DeviceType::METAL) {
         return metal();
     }
+#endif
     else {
         throw std::runtime_error("Unsupported device");
     }

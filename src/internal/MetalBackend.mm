@@ -24,25 +24,25 @@ public:
     MetalBackend();
     
     // Binary ops (broadcast)
-    Tensor add(const Tensor& a, const Tensor& b) override;
-    Tensor add(const Tensor& a, float b) override;
-    Tensor add(float a, const Tensor& b) override;
-    Tensor sub(const Tensor& a, const Tensor& b) override;
-    Tensor sub(const Tensor& a, float b) override;
-    Tensor sub(float a, const Tensor& b) override;
-    Tensor mul(const Tensor& a, const Tensor& b) override;
-    Tensor mul(const Tensor& a, float b) override;
-    Tensor mul(float a, const Tensor& b) override;
-    Tensor div(const Tensor& a, const Tensor& b) override;
-    Tensor div(const Tensor& a, float b) override;
-    Tensor div(float a, const Tensor& b) override;
+    Tensor add(const Tensor& a, const Tensor& b) const override;
+    Tensor add(const Tensor& a, float b) const override;
+    Tensor add(float a, const Tensor& b) const override;
+    Tensor sub(const Tensor& a, const Tensor& b) const override;
+    Tensor sub(const Tensor& a, float b) const override;
+    Tensor sub(float a, const Tensor& b) const override;
+    Tensor mul(const Tensor& a, const Tensor& b) const override;
+    Tensor mul(const Tensor& a, float b) const override;
+    Tensor mul(float a, const Tensor& b) const override;
+    Tensor div(const Tensor& a, const Tensor& b) const override;
+    Tensor div(const Tensor& a, float b) const override;
+    Tensor div(float a, const Tensor& b) const override;
 
     // GPT2 specific
-    Tensor gelu(const Tensor& a) override;
-    Tensor layerNorm(const Tensor& a, const Tensor& weight, const Tensor& bias, float eps) override; 
-    Tensor softmax(const Tensor& a) override;
-    Tensor matmul(const Tensor& a, const Tensor& b) override;
-    Tensor bmm(const Tensor& a, const Tensor& b) override;
+    Tensor gelu(const Tensor& a) const override;
+    Tensor layerNorm(const Tensor& a, const Tensor& weight, const Tensor& bias, float eps) const override; 
+    Tensor softmax(const Tensor& a) const override;
+    Tensor matmul(const Tensor& a, const Tensor& b) const override;
+    Tensor bmm(const Tensor& a, const Tensor& b) const override;
 private:
     id<MTLDevice> device_;
     id<MTLCommandQueue> queue_;
@@ -79,64 +79,64 @@ MetalBackend::MetalBackend()
 , queue_{[device_ newCommandQueue]} 
 , softmax_{[[MPSMatrixSoftMax alloc] initWithDevice:device_]} {}
 
-Tensor MetalBackend::add(const Tensor& a, const Tensor& b) {
+Tensor MetalBackend::add(const Tensor& a, const Tensor& b) const {
     return cpu::add(a, b);
 }
 
-Tensor MetalBackend::add(const Tensor& a, float b) {
+Tensor MetalBackend::add(const Tensor& a, float b) const {
     return cpu::add(a, b);
 }
 
-Tensor MetalBackend::add(float a, const Tensor& b) {
+Tensor MetalBackend::add(float a, const Tensor& b) const {
     return cpu::add(a, b);
 }
 
-Tensor MetalBackend::sub(const Tensor& a, const Tensor& b) {
+Tensor MetalBackend::sub(const Tensor& a, const Tensor& b) const {
     return cpu::sub(a, b);
 }
 
-Tensor MetalBackend::sub(const Tensor& a, float b) {
+Tensor MetalBackend::sub(const Tensor& a, float b) const {
     return cpu::sub(a, b);
 }
 
-Tensor MetalBackend::sub(float a, const Tensor& b) {
+Tensor MetalBackend::sub(float a, const Tensor& b) const {
     return cpu::sub(a, b);
 }
 
-Tensor MetalBackend::mul(const Tensor& a, const Tensor& b) {
+Tensor MetalBackend::mul(const Tensor& a, const Tensor& b) const {
     return cpu::mul(a, b);
 }
 
-Tensor MetalBackend::mul(const Tensor& a, float b) {
+Tensor MetalBackend::mul(const Tensor& a, float b) const {
     return cpu::mul(a, b);
 }
 
-Tensor MetalBackend::mul(float a, const Tensor& b) {
+Tensor MetalBackend::mul(float a, const Tensor& b) const {
     return cpu::mul(a, b);
 }
 
-Tensor MetalBackend::div(const Tensor& a, const Tensor& b) {
+Tensor MetalBackend::div(const Tensor& a, const Tensor& b) const {
     return cpu::div(a, b);
 }
 
-Tensor MetalBackend::div(const Tensor& a, float b) {
+Tensor MetalBackend::div(const Tensor& a, float b) const {
     return cpu::div(a, b);
 }
 
-Tensor MetalBackend::div(float a, const Tensor& b) {
+Tensor MetalBackend::div(float a, const Tensor& b) const {
     return cpu::div(a, b);
 }
 
 // GPT2 specific
-Tensor MetalBackend::gelu(const Tensor& a) {
+Tensor MetalBackend::gelu(const Tensor& a) const {
     return cpu::gelu(a);
 }
 
-Tensor MetalBackend::layerNorm(const Tensor& a, const Tensor& weight, const Tensor& bias, float eps) {
+Tensor MetalBackend::layerNorm(const Tensor& a, const Tensor& weight, const Tensor& bias, float eps) const {
     return cpu::layerNorm(a, weight, bias, eps);
 }
 
-Tensor MetalBackend::softmax(const Tensor& a) {
+Tensor MetalBackend::softmax(const Tensor& a) const {
     if (!a.isContiguous()) {
         return softmax(a.contiguous());
     }
@@ -171,7 +171,7 @@ Tensor MetalBackend::softmax(const Tensor& a) {
     return out;
 }
 
-Tensor MetalBackend::matmul(const Tensor& a, const Tensor& b) {
+Tensor MetalBackend::matmul(const Tensor& a, const Tensor& b) const {
     if (a.shape().size() != 2 || b.shape().size() != 2 || a.shape()[1] != b.shape()[0]) {
         throw std::runtime_error("matmul: incompatible shapes");
     }
@@ -208,7 +208,7 @@ Tensor MetalBackend::matmul(const Tensor& a, const Tensor& b) {
     return out;
 }
 
-Tensor MetalBackend::bmm(const Tensor& a, const Tensor& b) {
+Tensor MetalBackend::bmm(const Tensor& a, const Tensor& b) const {
     const auto& as = a.shape();
     const auto& bs = b.shape();
     size_t n = as.size();

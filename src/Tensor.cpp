@@ -3,13 +3,13 @@
 #include <cassert>
 #include <memory>
 #include <algorithm>
-#include <cstdlib>
 #include <stdexcept>
 #include <utility>
 
 #include "hermes/DeviceType.h"
 #include "internal/utils.h"
 #include "internal/Allocator.h"
+#include "internal/Backend.h"
 #include "internal/Storage.h"
 
 namespace hermes {
@@ -39,7 +39,7 @@ Tensor Tensor::zeros(const std::vector<size_t>& shape, DeviceType device) {
     Tensor result {shape, device};
     size_t count = numel(shape);
     
-    std::fill_n(result.dataPtr(), count, 0.0f);
+    backend::get(device).fill(result.dataPtr(), count, 0.0f);
 
     return result;
 }
@@ -54,7 +54,7 @@ Tensor Tensor::ones(const std::vector<size_t>& shape, DeviceType device) {
     Tensor result {shape, device};
     size_t count = numel(shape);
     
-    std::fill_n(result.dataPtr(), count, 1.0f);
+    backend::get(device).fill(result.dataPtr(), count, 1.0f);
 
     return result;
 }
@@ -120,6 +120,7 @@ float Tensor::at(const std::vector<size_t>& indices) const {
 }
 
 float* Tensor::dataPtr() {
+    // this should only be allowed for cpu and metal
     return storage_->data + offset_;
 }
 
@@ -149,22 +150,7 @@ bool Tensor::isContiguous() const{
  * @brief Makes a tensor contiguous in memorhy
  */
 Tensor Tensor::contiguous() const {
-    if (isContiguous()) {
-        return *this;
-    }
-    Tensor result {shape_, storage_->device};
-
-    size_t ndim = shape_.size();
-    size_t count = numel(shape_);
-    std::vector<size_t> indices(ndim);
-    for (size_t i = 0; i < count; ++i) {
-        result.dataPtr()[i] = at(indices);
-        if (i + 1 == count) break; // guard against underflow on final interation
-
-        incrementOdometer(indices, shape_, ndim);
-    }
-
-    return result;
+    return backend::get(device()).contiguous(*this);
 }
 
 DeviceType Tensor::device() const {

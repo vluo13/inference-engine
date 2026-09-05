@@ -7,6 +7,7 @@
 #include "hermes/Tensor.h"
 #include "internal/utils.h"
 #include "internal/Allocator.h"
+#include "internal/Backend.h"
 #include "internal/Storage.h"
 
 namespace hermes {
@@ -37,13 +38,8 @@ bool KVCache::append(const Tensor& k, const Tensor& v) {
         return false;
     }
 
-    std::copy(k.dataPtr(), 
-              k.dataPtr() + hermes::Tensor::numel(k.shape()), 
-              key.get()->data + (seq_len * kv_dim_));
-
-    std::copy(v.dataPtr(), 
-              v.dataPtr() + hermes::Tensor::numel(v.shape()), 
-              value.get()->data + (seq_len * kv_dim_));
+    backend::get(key->device).copyData(k.dataPtr(), key->data + (seq_len * kv_dim_), Tensor::numel(k.shape()));
+    backend::get(key->device).copyData(v.dataPtr(), value->data + (seq_len * kv_dim_), Tensor::numel(v.shape()));
     
     seq_len += k.shape()[0];
     return true;
