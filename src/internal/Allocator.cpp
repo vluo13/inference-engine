@@ -17,6 +17,11 @@ Allocator& get(DeviceType device) {
         return metal();
     }
 #endif
+#ifdef ENABLE_CUDA
+    else if (device == DeviceType::CUDA) {
+        return cuda();
+    }
+#endif
     else {
         throw std::runtime_error("Unsupported device");
     }

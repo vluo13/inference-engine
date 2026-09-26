@@ -25,6 +25,8 @@ if(ENABLE_SANITIZERS)
   add_link_options(-fsanitize=address,undefined)
 endif()
 
+option(ENABLE_CUDA "Build the CUDA backend" OFF)
+
 if(APPLE)
   execute_process(COMMAND brew --prefix libomp
                   OUTPUT_VARIABLE LIBOMP_PREFIX
@@ -92,7 +94,8 @@ target_include_directories(hermes
   PUBLIC include
   PRIVATE src
 )
-target_compile_options(hermes PRIVATE ${HERMES_WARNINGS})
+# nvcc's generated code is noisy under these, so skip them for .cu files
+target_compile_options(hermes PRIVATE "$<$<NOT:$<COMPILE_LANGUAGE:CUDA>>:${HERMES_WARNINGS}>")
 target_link_libraries(hermes PRIVATE OpenMP::OpenMP_CXX)
 
 # Metal (Apple only)
@@ -115,6 +118,21 @@ if(APPLE)
   )
 endif()
 
+# CUDA (opt in with -DENABLE_CUDA=ON)
+if(ENABLE_CUDA)
+  enable_language(CUDA)
+  find_package(CUDAToolkit REQUIRED)
+  target_sources(hermes PRIVATE
+    src/internal/CUDAAllocator.cpp
+    src/internal/CUDABackend.cpp
+    src/internal/cuda_kernels.cu
+  )
+  target_compile_definitions(hermes PRIVATE ENABLE_CUDA)
+  # allows __device__ lambdas
+  target_compile_options(hermes PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--extended-lambda>)
+  target_link_libraries(hermes PRIVATE CUDA::cudart)
+endif()
+
 # Download GTest
 include(FetchContent)
 FetchContent_Declare(
@@ -135,6 +153,11 @@ add_executable(
   tests/model_test.cpp
   tests/kvcache_test.cpp
 )
+if(ENABLE_CUDA)
+  target_sources(hermes_test PRIVATE tests/cuda_kernels_test.cpp)
+  target_include_directories(hermes_test PRIVATE src) # for internal/cuda_kernels.h
+  target_link_libraries(hermes_test CUDA::cudart)
+endif()
 target_link_libraries(
   hermes_test
   GTest::gtest_main

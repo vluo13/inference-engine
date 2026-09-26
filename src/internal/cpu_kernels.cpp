@@ -6,7 +6,9 @@
 #include <limits>
 #include <stdexcept>
 #include <algorithm>
+#ifdef __ARM_NEON
 #include <arm_neon.h>
+#endif
 #ifdef _OPENMP
 #include <omp.h>
 #endif
@@ -322,8 +324,8 @@ void gemm5(const float* a, const float* b, float* out, size_t M, size_t K, size_
     size_t nc = std::min<size_t>(256, N);
     size_t nr = 4;
     size_t mr = 4;
-    float* bPack = new float[kc * nc];
-    float* aPack = new float[mc * kc];
+    float* bPack = new float[((nc + nr - 1) / nr) * nr * kc]; // round up to the next multiple, packing pads to nr
+    float* aPack = new float[((mc + mr - 1) / mr) * mr * kc]; // round up to the next multiple, packing pads to mr
     for (size_t jc = 0; jc < N; jc += nc) {
         for (size_t pc = 0; pc < K; pc += kc) {
             // pack b
@@ -401,6 +403,7 @@ void gemm5(const float* a, const float* b, float* out, size_t M, size_t K, size_
 }
 
 
+#ifdef __ARM_NEON
 /**
  * Vectorization + threading
  */
@@ -629,7 +632,22 @@ void gemm7(const float* a, const float* b, float* out, size_t M, size_t K, size_
     delete[] aPack;
     delete[] bPack;
 }
+#endif // __ARM_NEON
 
+namespace {
+
+/**
+ * Fastest gemm available on this target, gemm7 needs NEON so other targets use gemm5
+ */
+void gemmBest(const float* a, const float* b, float* out, size_t M, size_t K, size_t N) {
+#ifdef __ARM_NEON
+    gemm7(a, b, out, M, K, N);
+#else
+    gemm5(a, b, out, M, K, N);
+#endif
+}
+
+} // namespace anon
 
 Tensor matmul(const Tensor& a, const Tensor& b) {
     if (a.shape().size() != 2 || b.shape().size() != 2) {
@@ -644,7 +662,7 @@ Tensor matmul(const Tensor& a, const Tensor& b) {
     Tensor result = Tensor::zeros(resultShape, a.device());
     Tensor ac = a.contiguous();
     Tensor bc = b.contiguous();
-    gemm7(ac.dataPtr(), bc.dataPtr(), result.dataPtr(), resultShape[0], ac.shape()[1], resultShape[1]);
+    gemmBest(ac.dataPtr(), bc.dataPtr(), result.dataPtr(), resultShape[0], ac.shape()[1], resultShape[1]);
     return result;
 }
 
@@ -685,7 +703,7 @@ Tensor bmm(const Tensor& a, const Tensor& b) {
         size_t aOffset = i * aElems;
         size_t bOffset = i * bElems;
         size_t resultOffset = i * outElems;
-        gemm7(ac.dataPtr() + aOffset, bc.dataPtr() + bOffset, result.dataPtr() + resultOffset, M, K, N);
+        gemmBest(ac.dataPtr() + aOffset, bc.dataPtr() + bOffset, result.dataPtr() + resultOffset, M, K, N);
     }
     
     return result;

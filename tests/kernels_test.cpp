@@ -342,6 +342,27 @@ TEST(Bmm, HandlesTransposedOperand) {
                    got, 1e-5f);
 }
 
+TEST(Argmax, FindsLargest) {
+    EXPECT_EQ(hermes::argmax(makeTensor({1, 4}, {9, 1, 5, 3})), 0u);
+    EXPECT_EQ(hermes::argmax(makeTensor({1, 4}, {1, 5, 9, 3})), 2u);
+    EXPECT_EQ(hermes::argmax(makeTensor({1, 4}, {1, 5, 3, 9})), 3u);
+    EXPECT_EQ(hermes::argmax(makeTensor({1, 1}, {-2})), 0u);
+}
+
+TEST(Argmax, AllNegative) {
+    EXPECT_EQ(hermes::argmax(makeTensor({1, 4}, {-7, -2, -5, -9})), 1u);
+}
+
+TEST(Argmax, TiesPickFirst) {
+    EXPECT_EQ(hermes::argmax(makeTensor({1, 4}, {1, 8, 8, 3})), 1u);
+}
+
+// How generate() calls it: the index is relative to the sliced row
+TEST(Argmax, LastRow) {
+    hermes::Tensor a = makeTensor({2, 3}, {100, 2, 3, 4, 6, 5});
+    EXPECT_EQ(hermes::argmax(a.slice(0, 1, 2)), 1u);
+}
+
 TEST(BmmRand, MatchesPyTorch) {
     for (int i = 0; i < 3; ++i) {
         SCOPED_TRACE("bmm_rand case " + std::to_string(i));

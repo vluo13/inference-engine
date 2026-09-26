@@ -287,7 +287,7 @@ std::vector<int> GPT2::generate(const std::vector<int>& tokens, size_t max_lengt
         Tensor lastDim = out.slice(0, out.shape()[0]-1, out.shape()[0]);
 
         // take the max logit as the answer and append to output
-        size_t maxIdx = argmax(lastDim, vocab_size_);
+        size_t maxIdx = argmax(lastDim);
         output.push_back(static_cast<int>(maxIdx));
         std::cout << maxIdx << ",";
         std::cout.flush(); 

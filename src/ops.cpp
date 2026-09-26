@@ -82,8 +82,8 @@ Tensor bmm(const Tensor& a, const Tensor& b) {
     return backend::get(a.device()).bmm(a, b);
 }
 
-size_t argmax(Tensor logits, size_t vocab_size) {
-    return backend::get(logits.device()).argmax(logits, vocab_size);
+size_t argmax(const Tensor& logits) {
+    return backend::get(logits.device()).argmax(logits);
 }
 
 Tensor copy(const Tensor& src, DeviceType to) {

@@ -236,6 +236,10 @@ std::vector<size_t> Tensor::computeBroadcastStrides(const std::vector<size_t>& s
     return broadcastStrides;
 }
 
+/**
+ * Right align the shapes, everything at the end is just padded with the longer one
+ * Ones can be broadcast or exact match
+ */
 std::vector<size_t> Tensor::computeBroadcastShape(const std::vector<size_t>& ashape, const std::vector<size_t>& bshape) {
     int asize = ashape.size();
     int bsize = bshape.size();

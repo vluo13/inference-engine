@@ -41,9 +41,8 @@ public:
     virtual Tensor bmm(const Tensor& a, const Tensor& b) const = 0;
     virtual Tensor embedding(const Tensor& x, const Tensor& table) const;
     virtual void mask(Tensor& x) const;
-    virtual size_t argmax(const Tensor& logits, size_t vocab_size) const;
+    virtual size_t argmax(const Tensor& logits) const;
     
-    virtual void sync() const {}
     virtual ~Backend() = default;
 };
 
@@ -51,6 +50,7 @@ namespace backend {
 
 Backend& cpu();
 Backend& metal();
+Backend& cuda();
 Backend& get(DeviceType device);
 
 } // namespace backend

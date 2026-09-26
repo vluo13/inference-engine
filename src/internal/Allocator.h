@@ -20,6 +20,7 @@ namespace alloc {
 
 Allocator& cpu();
 Allocator& metal();
+Allocator& cuda();
 Allocator& get(DeviceType device);
 
 } // namespace alloc

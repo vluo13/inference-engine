@@ -35,7 +35,6 @@ void Backend::fill(float* data, size_t count, float value) const {
 }
 
 void Backend::copyFromHost(Tensor& dst, const Tensor& src) const {
-    sync(); // don't overwrite memory the device is still using
     std::memcpy(dst.dataPtr(), src.dataPtr(), Tensor::numel(src.shape()) * sizeof(float));
 }
 
@@ -44,7 +43,6 @@ void Backend::copyData(const float* src, float* dst, size_t count) const {
 }
 
 void Backend::copyToHost(const Tensor& src, Tensor& dst) const {
-    sync(); // wait for pending writes to src
     std::memcpy(dst.dataPtr(), src.dataPtr(), Tensor::numel(src.shape()) * sizeof(float));
 }
 
@@ -83,10 +81,12 @@ void Backend::mask(Tensor& qkt) const {
     }
 }
 
-size_t Backend::argmax(const Tensor& logits, size_t vocab_size) const {
+// Index of the largest element in the whole tensor, assumes logits is contiguous
+size_t Backend::argmax(const Tensor& logits) const {
+    size_t count = Tensor::numel(logits.shape());
     size_t maxIdx = 0;
-    float maxLogit = logits.dataPtr()[0]; 
-    for (size_t i = 1; i < vocab_size; ++i) {
+    float maxLogit = logits.dataPtr()[0];
+    for (size_t i = 1; i < count; ++i) {
         if (logits.dataPtr()[i] > maxLogit) {
             maxIdx = i;
             maxLogit = logits.dataPtr()[i];
@@ -104,6 +104,11 @@ Backend& get(DeviceType device) {
 #ifdef __APPLE__
     else if (device == DeviceType::METAL) {
         return metal();
+    }
+#endif
+#ifdef ENABLE_CUDA
+    else if (device == DeviceType::CUDA) {
+        return cuda();
     }
 #endif
     else {

@@ -25,7 +25,7 @@ Tensor layerNorm(const Tensor& a, const Tensor& weight, const Tensor& bias, floa
 Tensor softmax(const Tensor& a);
 Tensor matmul(const Tensor& a, const Tensor& b);
 Tensor bmm(const Tensor& a, const Tensor& b);
-size_t argmax(Tensor logits, size_t vocab_size);
+size_t argmax(const Tensor& logits);
 
 // Returns src itself (shared storage) if it is already on `to`
 Tensor copy(const Tensor& src, DeviceType to);
