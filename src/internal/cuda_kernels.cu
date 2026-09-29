@@ -5,8 +5,11 @@
 #include <stdexcept>
 #include <string>
 #include <cmath>
+#include <memory>
 
 #include "hermes/Tensor.h"
+#include "internal/Allocator.h"
+#include "internal/Storage.h"
 
 namespace hermes {
 
@@ -578,30 +581,22 @@ void mask(Tensor& qkt) {
 size_t argmax(const Tensor& logits) {
     size_t N = Tensor::numel(logits.shape());
     unsigned blocks = numBlocks((N + 1) / 2);
-    float* maxVals_d;
-    size_t* maxIdxs_d;
-    cudaError_t err = cudaMalloc(reinterpret_cast<void**>(&maxVals_d), blocks * sizeof(float));
-    if (err != cudaSuccess) {
-        throw std::runtime_error(cudaGetErrorString(err));
-    }
-    err = cudaMalloc(reinterpret_cast<void**>(&maxIdxs_d), blocks * sizeof(size_t));
-    if (err != cudaSuccess) {
-        cudaFree(maxVals_d);
-        throw std::runtime_error(cudaGetErrorString(err));
-    }
+    // go back to the allocator on their own when these go out of scope
+    std::shared_ptr<Storage> valsStorage = alloc::cuda().allocate(blocks * sizeof(float));
+    std::shared_ptr<Storage> idxsStorage = alloc::cuda().allocate(blocks * sizeof(size_t));
+    float* maxVals_d = valsStorage->data;
+    size_t* maxIdxs_d = reinterpret_cast<size_t*>(idxsStorage->data);
+
     maxReductionKernel<<<blocks, threadsPerBlock>>>(logits.dataPtr(), maxVals_d, maxIdxs_d, N);
     checkLaunch();
 
     std::vector<float> maxVals_h(blocks);
     std::vector<size_t> maxIdxs_h(blocks);
 
-    err = cudaMemcpy(maxVals_h.data(), maxVals_d, blocks * sizeof(float), cudaMemcpyDeviceToHost);
+    cudaError_t err = cudaMemcpy(maxVals_h.data(), maxVals_d, blocks * sizeof(float), cudaMemcpyDeviceToHost);
     if (err == cudaSuccess) {
         err = cudaMemcpy(maxIdxs_h.data(), maxIdxs_d, blocks * sizeof(size_t), cudaMemcpyDeviceToHost);
     }
-    // free before checking so that a failed copy doesn't leak
-    cudaFree(maxVals_d);
-    cudaFree(maxIdxs_d);
     if (err != cudaSuccess) {
         throw std::runtime_error(cudaGetErrorString(err));
     }
