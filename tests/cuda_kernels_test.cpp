@@ -520,6 +520,41 @@ TEST(CUDAMatmul, Views) {
     checkMatmul(a.slice(1, 3, 11), b.slice(0, 5, 13), da.slice(1, 3, 11), db.slice(0, 5, 13));
 }
 
+// M of 1 has its own kernel. Sizes around a warp, and K smaller than the number of threads that could be sharing a column
+TEST(CUDAMatmul, SingleRow) {
+    for (size_t K : std::vector<size_t>{1, 2, 7, 8, 9, 31, 32, 33, 100}) {
+        for (size_t N : std::vector<size_t>{1, 2, 31, 32, 33, 64, 100, 257}) {
+            hermes::Tensor a = matmulInput({1, K}, 1);
+            hermes::Tensor b = matmulInput({K, N}, 2);
+            checkMatmul(a, b, toDevice(a), toDevice(b));
+        }
+    }
+}
+
+// The shapes used for each token in decode, (1, 768) * (768, 3072) is in MatchesFormula
+TEST(CUDAMatmul, SingleRowDecodeShapes) {
+    for (const std::vector<size_t>& dims : std::vector<std::vector<size_t>>{
+             {768, 2304},     // qkv projection
+             {768, 768},      // attention projection
+             {3072, 768},     // MLP down
+             {16, 50257}}) {  // as wide as the logits, smaller K to keep the test fast
+        hermes::Tensor a = matmulInput({1, dims[0]}, 1);
+        hermes::Tensor b = matmulInput({dims[0], dims[1]}, 2);
+        checkMatmul(a, b, toDevice(a), toDevice(b));
+    }
+}
+
+TEST(CUDAMatmul, SingleRowViews) {
+    hermes::Tensor a = matmulInput({5, 53}, 1);
+    hermes::Tensor b = matmulInput({45, 53}, 2);
+    hermes::Tensor da = toDevice(a);
+    hermes::Tensor db = toDevice(b);
+    // one row out of the middle, (1, 53) * (53, 45)
+    checkMatmul(a.slice(0, 3, 4), b.transpose(0, 1), da.slice(0, 3, 4), db.transpose(0, 1));
+    // one column turned into a row, (1, 5) * (5, 53)
+    checkMatmul(a.slice(1, 7, 8).transpose(0, 1), b.slice(0, 2, 7), da.slice(1, 7, 8).transpose(0, 1), db.slice(0, 2, 7));
+}
+
 TEST(CUDAMatmul, IncompatibleShapes) {
     hermes::Tensor a = toDevice(matmulInput({2, 3}, 1));
     hermes::Tensor b = toDevice(matmulInput({4, 5}, 2));

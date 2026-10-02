@@ -17,6 +17,7 @@ namespace {
 
 constexpr size_t maxDims = 16;
 constexpr size_t threadsPerBlock = 128;
+constexpr size_t rowMatmulThreads = 256; // threads per block for rowMatmulKernel
 
 struct Strides {
     size_t strides[maxDims];
@@ -275,6 +276,39 @@ __global__ void matmulKernel(const float* a, const float* b, float* out, size_t 
     out[idx] = sum;
 }
 
+/**
+ * (1, K) * (K, N) -> (1, N)
+ * https://maharshi.bearblog.dev/optimizing-sgemv-cuda/
+ * 
+ * coalesced memory acceses, reductions
+ * 
+ * want warps to access the same rows
+ * assign each block 32 columns to process, divide work among warps
+ */
+__global__ void rowMatmulKernel(const float* a, const float* b, float* out, size_t K, size_t N) {
+    size_t lane = threadIdx.x % warpSize;
+    size_t warp = threadIdx.x / warpSize;
+    constexpr size_t warps = rowMatmulThreads / 32;
+    size_t col = static_cast<size_t>(blockIdx.x) * warpSize + lane;
+    if (col >= N) return;
+
+    float partial = 0.0f;
+    for (size_t i = warp; i < K; i += warps) {
+        partial += a[i] * b[i * N + col];
+    }
+
+    // need to reduce across warps
+    __shared__ float partial_s[rowMatmulThreads]; // 32 cols for the block, each has blockDim.x / 32 warps
+    partial_s[lane * warps + warp] = partial; // store everything in the same col contiguously
+    __syncthreads();
+    if (warp == 0) {
+        for (size_t i = 1; i < warps; ++i) {
+            partial += partial_s[lane * warps + i];
+        }
+        out[col] = partial;
+    }
+}
+
 __global__ void bmmKernel(const float* a, const float* b, float* out, size_t matrices, size_t M, size_t K, size_t N) {
     size_t idx = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
     if (idx >= matrices * M * N) {
@@ -512,8 +546,14 @@ Tensor matmul(const Tensor& a, const Tensor& b) {
     size_t N = bc.shape()[1];
     Tensor out {std::vector<size_t>{M, N}, DeviceType::CUDA};
 
-    unsigned blocks = numBlocks(M * N);
-    matmulKernel<<<blocks, threadsPerBlock>>>(ac.dataPtr(), bc.dataPtr(), out.dataPtr(), M, K, N);
+    if (M == 1) {
+        // figure out the params
+        unsigned blocks = (N + 31) / 32; // each block takes 32 cols
+        rowMatmulKernel<<<blocks, rowMatmulThreads>>>(ac.dataPtr(), bc.dataPtr(), out.dataPtr(), K, N);
+    } else {
+        unsigned blocks = numBlocks(M * N);
+        matmulKernel<<<blocks, threadsPerBlock>>>(ac.dataPtr(), bc.dataPtr(), out.dataPtr(), M, K, N);
+    }
     checkLaunch();
     return out;
 }
