@@ -5,7 +5,7 @@
 #include "hermes/DeviceType.h"
 
 int main() {
-    hermes::GPT2 model = hermes::GPT2::load("/home/erinl/inference-engine/weights/weights.bin", hermes::DeviceType::CUDA); // /Users/admin/Desktop/inference-engine/weights/weights.bin
+    hermes::GPT2 model = hermes::GPT2::load("weights/weights.bin", hermes::DeviceType::CUDA); // run from the repo root
     std::vector<int> tokens {15496, 11, 314, 1101, 257, 3303, 2746, 11};
     auto t0 = std::chrono::steady_clock::now();
     model.generate(tokens, 100);

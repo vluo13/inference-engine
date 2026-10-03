@@ -176,5 +176,16 @@ target_link_libraries(
 )
 target_compile_options(generate PRIVATE ${HERMES_WARNINGS})
 
+# keeps the model loaded for frontend/server.py
+add_executable(
+  serve
+  serve.cpp
+)
+target_link_libraries(
+  serve
+  hermes
+)
+target_compile_options(serve PRIVATE ${HERMES_WARNINGS})
+
 include(GoogleTest)
 gtest_discover_tests(hermes_test)

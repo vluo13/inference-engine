@@ -49,6 +49,10 @@ weights
 __pycache__/
 *.pyc
 
+# Nsys profiler results
+*.sqlite
+*.nsys*
+
 resources.txt
 notes.txt
 *.trace

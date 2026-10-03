@@ -4,6 +4,7 @@
 #include <vector>
 #include <string>
 #include <memory>
+#include <random>
 #include <unordered_map>
 
 #include "hermes/Tensor.h"
@@ -93,7 +94,8 @@ public:
     static GPT2 load(const std::unordered_map<std::string, Tensor>& state_dict, const GPT2Config& config, DeviceType device=DeviceType::CPU);
     Tensor forward(const Tensor& x) const;
     Tensor forward_cached(const Tensor& x);
-    std::vector<int> generate(const std::vector<int>& tokens, size_t max_length, bool use_cache=true);
+    // temperature 0 always takes the most likely token, higher is more random
+    std::vector<int> generate(const std::vector<int>& tokens, size_t max_length, bool use_cache=true, float temperature=0.0f);
 private:
     size_t block_size_;
     size_t vocab_size_;
@@ -105,6 +107,7 @@ private:
     std::vector<Transformer> transformers_;
     std::vector<KVCache> cache_;
     DeviceType device_;
+    std::mt19937 rng_{std::random_device{}()};
 
     GPT2(size_t block_size, size_t vocab_size, Tensor wte, Tensor wpe, Tensor ln_f_weight, Tensor ln_f_bias, std::vector<Transformer> transformers, std::vector<KVCache> cache, DeviceType device);
 };

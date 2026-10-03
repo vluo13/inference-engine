@@ -1,8 +1,10 @@
 #include "hermes/model.h"
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 #include <string>
+#include <random>
 #include <unordered_map>
 #include <limits>
 #include <fstream>
@@ -17,6 +19,33 @@
 #include "internal/Backend.h"
 
 namespace hermes {
+
+namespace {
+
+/**
+ * Picks a random token out of the 50 most likely ones, weighted by their softmax probabilities
+ */
+size_t sample(const Tensor& logits, float temperature, std::mt19937& rng) {
+    Tensor host = copy(logits, DeviceType::CPU).contiguous();
+    const float* values = host.dataPtr();
+
+    std::vector<size_t> candidates(Tensor::numel(host.shape()));
+    std::iota(candidates.begin(), candidates.end(), size_t{0});
+    size_t topK = std::min<size_t>(50, candidates.size());
+    std::partial_sort(candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(topK), candidates.end(),
+                      [values](size_t a, size_t b) { return values[a] > values[b]; });
+    candidates.resize(topK);
+
+    // subtract the max so that exp can't overflow, discrete_distribution divides by the sum
+    std::vector<float> weights(topK);
+    for (size_t i = 0; i < topK; ++i) {
+        weights[i] = std::exp((values[candidates[i]] - values[candidates[0]]) / temperature);
+    }
+    std::discrete_distribution<size_t> distribution(weights.begin(), weights.end());
+    return candidates[distribution(rng)];
+}
+
+} // namespace anon
 
 MLP::MLP(size_t in, size_t out, MLPWeights weights)
     : in_{in}, out_{out}, weights_{std::move(weights)} {}
@@ -268,7 +297,7 @@ Tensor GPT2::forward_cached(const Tensor& x) {
  * just compute the keys and values and append, it works whether we are in
  * prefill or decode
  */
-std::vector<int> GPT2::generate(const std::vector<int>& tokens, size_t max_length, bool use_cache) {
+std::vector<int> GPT2::generate(const std::vector<int>& tokens, size_t max_length, bool use_cache, float temperature) {
     std::vector<int> output = tokens;
     while (output.size() < block_size_ && output.size() < max_length) { // keep output on host
         // convert tokens to a float Tensor 
@@ -286,10 +315,10 @@ std::vector<int> GPT2::generate(const std::vector<int>& tokens, size_t max_lengt
         // take the last dim
         Tensor lastDim = out.slice(0, out.shape()[0]-1, out.shape()[0]);
 
-        // take the max logit as the answer and append to output
-        size_t maxIdx = argmax(lastDim);
-        output.push_back(static_cast<int>(maxIdx));
-        std::cout << maxIdx << ",";
+        // pick the next token and append to output
+        size_t next = (temperature > 0.0f) ? sample(lastDim, temperature, rng_) : argmax(lastDim);
+        output.push_back(static_cast<int>(next));
+        std::cout << next << ",";
         std::cout.flush(); 
     }
     for (KVCache& cache : cache_) {
