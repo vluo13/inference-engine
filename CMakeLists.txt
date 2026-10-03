@@ -26,6 +26,10 @@ if(ENABLE_SANITIZERS)
 endif()
 
 option(ENABLE_CUDA "Build the CUDA backend" OFF)
+if(ENABLE_CUDA)
+  # has to come before add_library, targets pick up the CUDA architectures when they're created
+  enable_language(CUDA)
+endif()
 
 if(APPLE)
   execute_process(COMMAND brew --prefix libomp
@@ -120,7 +124,6 @@ endif()
 
 # CUDA (opt in with -DENABLE_CUDA=ON)
 if(ENABLE_CUDA)
-  enable_language(CUDA)
   find_package(CUDAToolkit REQUIRED)
   target_sources(hermes PRIVATE
     src/internal/CUDAAllocator.cpp
